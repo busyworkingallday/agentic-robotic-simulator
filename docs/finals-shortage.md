@@ -78,6 +78,8 @@ uv run tools/finals.py batch [--out outputs/finals/<名稱>] [--sets a,b,c;a,b,c
 **各模式的行為**
 - `run` 和 `batch`：開 MuJoCo 視窗執行，回答在缺料問題出現後注入，綁定該問題的 ID。
 - `chat`：由 [`tools/lab.py`](lab-entry.md) 開好模型服務、常駐 MuJoCo 伺服器（`--task` 載入場景）和聊天視窗。訂單與回答都由聊天送出。
+  - 伺服器載入的 experiment，是 `configs/experiments/` 裡場景與決賽場景相同的那一個：預設場景對應 `lab_20261125`。找不到對應的 experiment 時，入口會直接結束並提示；也可以用 `--lab --experiment <名稱或路徑>` 指定。
+  - 舊版沒有指定 experiment，所以載入的是 `lab_20261120`，四顆積木放不進舊的粉盤，啟動失敗（`Cannot place 4 blocks legally in storage`）。
 
 **重播**：每次執行都把完整場景檔寫在結果旁邊，同一個檔案可以重播：
 

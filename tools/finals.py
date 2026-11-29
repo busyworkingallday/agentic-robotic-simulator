@@ -52,6 +52,17 @@ def scenario(roles, seed: int, answer: str | None, perception: str = "camera", o
     return spec
 
 
+def chat_experiment() -> str:
+    """The experiment whose scene is the finals scene (lab.py loads the server with it; the task file only adds the
+    finals flow). `--lab --experiment <name|path>` still overrides it."""
+    from agentic_sim.experiments import list_experiments
+    names = [e.name for e in list_experiments(backend="mujoco") if os.path.normpath(e.scene) == os.path.normpath(SCENE)]
+    if not names:
+        sys.exit(f"[finals] configs/experiments/ 沒有場景為 {SCENE} 的 MuJoCo experiment；"
+                 f"請新增一個，或用 --lab --experiment <路徑> 指定")
+    return names[0]
+
+
 def window_title() -> str:
     import re
     return re.search(r"title: *(.+)", open("configs/mujoco_so101.yaml").read()).group(1).strip()
@@ -182,6 +193,7 @@ def main():
         return 0
     if a.cmd == "chat":
         import yaml
+        experiment = chat_experiment()
         roles = tuple(a.roles.split(","))
         spec = scenario(roles, a.seed, None, "camera", order="chat", move_substitute=a.move_substitute)
         spec["name"] += time.strftime("_%Y%m%d_%H%M%S")
@@ -193,9 +205,10 @@ def main():
         r, b, c = (zh.get(x, x) for x in roles)
         print(f"[finals] 場景 {path}：粉盤 {r}×2、{b}、{c}。在聊天下單，例如「我要兩{r}一{b}，{b}先放」；"
               f"完成後事件紀錄與結果寫在場景檔旁邊。")
-        cmd = ["uv", "run", "--quiet", "tools/lab.py", "--backend", "mujoco", "--task", path,
-               "--chat-transcript", os.path.splitext(path)[0] + ".chat.jsonl", *a.lab]
-        return subprocess.call(cmd)
+        cmd = [sys.executable, "tools/lab.py", "--backend", "mujoco", "--experiment", experiment,
+               "--task", path, "--chat-transcript", os.path.splitext(path)[0] + ".chat.jsonl", *a.lab]
+        sys.stdout.flush()
+        os.execv(cmd[0], cmd)   # lab.py replaces this process: no parent here to kill it mid-cleanup on Ctrl+C
     if a.cmd == "run":
         roles = tuple(a.roles.split(","))
         r = run_one(scenario(roles, a.seed, a.answer, a.perception, move_substitute=a.move_substitute), a.out, a.video,

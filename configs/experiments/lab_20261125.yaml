@@ -1,0 +1,13 @@
+# Experiment: lab layout of 2026-11-25 (finals: 11/25 trays, park start, radial fingers), single right arm, with the
+# D455 global and wrist sensor cameras from the scene (configs/scenes/lab_20261125.yaml, sensor_cameras). MuJoCo only:
+# the finals scene is accepted in MuJoCo (docs/finals-shortage.md). tools/finals.py chat loads this one.
+name: lab_20261125
+description: "實驗室單臂決賽配置（2026-11-25）：11/25 盤位、停放位起始、徑向夾爪，D455 global 與腕部相機視角（tools/finals.py chat 使用）"
+backends: [mujoco]
+scene: configs/scenes/lab_20261125.yaml
+robots:
+  - {id: arm0, model: so101}
+teleop: configs/teleop.yaml
+color_dr: configs/color_randomization.yaml
+cameras: []
+acceptance: []

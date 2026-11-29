@@ -100,6 +100,8 @@
   - `ARS_SCREEN_VIDEO=off` 可以在 Linux 上模擬這個狀態。
   - Windows 原生 MP4 錄影另案處理。
 - **獨立 CLI**：`tools/record_isaac_window.sh video 檔名.mp4` 照舊可用。另外可用 `ISAAC_WINDOW_ID` 指定視窗；收到 SIGINT／SIGTERM 時會結束目前片段並寫出檔案。
+  - 從腳本背景啟動（`cmd &`）時，SIGINT 會以「忽略」的狀態繼承下來，bash 的 trap 接不到。腳本會先以預設的 SIGINT 處理方式重新啟動自己一次，所以 `kill -INT` 一樣能停止錄影。
+  - 舊版遇到這種情況時，會一直錄到時間上限才結束。
 
 ## 效能對照
 

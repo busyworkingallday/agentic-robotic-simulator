@@ -161,3 +161,16 @@ def test_finals_question_wording():
 def test_resolve_rejects_repeated_roles():
     with pytest.raises(ValueError):
         resolve({"finals": {"roles": {"shortage": "red", "priority": "red", "substitute": "blue"}}})
+
+
+def test_chat_loads_the_experiment_of_the_finals_scene(monkeypatch):
+    """`tools/finals.py chat` starts tools/lab.py with the experiment whose scene is the finals scene (11/25 trays);
+    the old default lab_20261120 cannot place the four finals blocks in its storage tray."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("finals_tool", os.path.join(ROOT, "tools", "finals.py"))
+    finals_tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(finals_tool)
+    assert finals_tool.chat_experiment() == "lab_20261125"
+    monkeypatch.setattr(finals_tool, "SCENE", "configs/scenes/no_such_scene.yaml")
+    with pytest.raises(SystemExit, match="--lab --experiment"):
+        finals_tool.chat_experiment()

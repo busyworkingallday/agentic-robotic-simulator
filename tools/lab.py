@@ -252,8 +252,15 @@ def main(argv=None) -> int:
     def on_signal(signum, frame):  # noqa: ARG001
         stopping["flag"] = True
     signal.signal(signal.SIGTERM, on_signal)
+
+    def on_int(signum, frame):
+        # One Ctrl+C usually arrives more than once (the terminal signals the whole process group and `uv run` forwards
+        # it again); a repeat during cleanup used to abort `down` and leave the model container running. The first one
+        # ends the session, the rest are ignored (the stop commands started after it inherit that).
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise KeyboardInterrupt
     # Ctrl+C ends the session even when started from a script in the background (where SIGINT is inherited ignored)
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGINT, on_int)
     rc = 0
     try:
         url = name = None
