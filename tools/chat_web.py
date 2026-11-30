@@ -14,6 +14,11 @@ Answer binding works as in the Tk window (agentic_sim.chat.display_binding), but
 question id it displayed when the input box went from empty to non-empty and sends it with the line (`shown`), plus
 the id displayed now (`on_screen`, what the user has seen). Pause / resume are the simulator panel's buttons
 (`pause` / `resume`); the chat itself still never drives or stops the arm.
+
+Tools (TOOLS): 「/」 in the input box or the button left of it lists them, like a coding agent's slash commands. A run
+tool is done by the program at once, without the model (progress, a D455 look, continue after the finals standby,
+pause / resume, end and park on the real arm after a second confirmation); an insert tool puts an example sentence
+into the input box to edit and send.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -45,6 +51,60 @@ QUICK = {"return": "放回去", "deliver": "照樣送出", "wait": "等補料", 
          "removed": "取下了"}
 
 
+# The page's tool list (「/」 in the input box, or the button left of it), like a coding agent's slash commands.
+# run: done at once by the program, no model (confirm: the page asks once more first); insert: an example sentence
+# goes into the input box to edit and send (it then goes through the model like typed text). real: real arm only.
+TOOLS = [
+    {"name": "status", "label": "進度", "kind": "run", "desc": "需求、已交付、相機最近一次看到的米盤和粉盤"},
+    {"name": "look", "label": "看桌面", "kind": "run", "real": True,
+     "desc": "手臂在停放位時用 D455 重看粉盤和米盤（重新擺放後用）"},
+    {"name": "reset", "label": "重新開始", "kind": "run", "real": True,
+     "confirm": "清空這一輪的需求和交付紀錄，D455 重看桌面；米盤上的方塊不會被搬動。確定？",
+     "desc": "清空帳本、重看桌面，從頭下單（手臂沒在動時）"},
+    {"name": "continue", "label": "繼續（待命後）", "kind": "run", "real": True,
+     "desc": "送完指定顆數、手臂待命時：操作者處理完，繼續任務（和終端按 c 相同）"},
+    {"name": "jog", "label": "鍵盤操作", "kind": "run", "real": True,
+     "confirm": "手臂會從停放位走到起姿，之後用鍵盤移動夾爪（W/S 前後、A/D 左右、R/F 上下、Q/E 轉腕、O/C 張閉）。"
+                "按「結束」自動回停放位。開始前確認工作區淨空，有人可以隨時按暫停。確定？",
+     "desc": "用鍵盤移動夾爪、張閉；結束時自動回停放位"},
+    {"name": "pause", "label": "暫停手臂", "kind": "run", "desc": "手臂停在原處（和頂列按鈕相同）"},
+    {"name": "resume", "label": "繼續手臂", "kind": "run", "desc": "暫停後接著做"},
+    {"name": "scene1", "label": "第一幕：兩藍一紅，紅色先放", "kind": "say", "text": "兩藍一紅，紅色先放",
+     "desc": "決賽題目：送紅、藍後待命；隊友拿走藍色後說「好了，繼續」，缺料時按「換成黃色」"},
+    {"name": "scene3a", "label": "第三幕：我要最左邊那顆藍色", "kind": "say", "text": "我要最左邊那顆藍色",
+     "needs": "pick_by_position", "desc": "同色指定：左右照桌面俯視圖"},
+    {"name": "scene3b", "label": "第三幕：再拿最遠那顆藍色", "kind": "say", "text": "再拿最遠那顆藍色",
+     "needs": "pick_by_position", "desc": "最遠＝俯視圖最上面"},
+    {"name": "order", "label": "下單（方塊，程式夾取）", "kind": "insert", "text": "我要兩顆紅色、一顆藍色，藍色先放",
+     "desc": "顏色和數量；可以說哪個先放"},
+    {"name": "pick", "label": "指定哪一顆", "kind": "insert", "text": "我要最左邊那顆藍色", "needs": "pick_by_position",
+     "desc": "左上、右下、最左、最右、最遠、最近"},
+    {"name": "plush", "label": "柴犬玩偶", "kind": "insert", "text": "幫我把柴犬放到米盤", "needs": "plush",
+     "desc": "玩偶放進米盤的玩偶格"},
+    {"name": "help", "label": "說明", "kind": "run", "desc": "可以怎麼說、有哪些工具"},
+    {"name": "park", "label": "結束並停放", "kind": "run", "real": True,
+     "confirm": "手臂做完目前的動作後回停放位，到伺服器終端確認支撐後關扭力；伺服器會結束，聊天也會斷線。確定？",
+     "desc": "結束實機伺服器（和終端按 q 相同）"},
+]
+
+
+# typed phrases the program handles itself, before the model (the model cannot look or start over)
+ROUTE = [("reset", re.compile(r"重新開始|重下單|重來|從頭開始|清空(帳本|需求)")),
+         ("look", re.compile(r"看(一下|一看|看)?(桌面|桌子|盤子|托盤|粉盤|米盤)|重新看|再看一次|重看|掃描|重掃|"
+                             r"(米盤|粉盤|桌上|桌面|盤子|托盤|備料盤|放置盤).{0,3}(有什麼|有哪些|有幾|剩|還有)"))]
+
+
+def route(text: str, tools: list) -> str | None:
+    names = {t["name"] for t in tools}
+    return next((name for name, rx in ROUTE if name in names and rx.search(text)), None)
+
+
+def tools_for(backend: str, cfg: dict) -> list:
+    has = {"pick_by_position": bool(cfg.get("pick_by_position")), "plush": "plush" in (cfg.get("colors") or {})}
+    return [{k: v for k, v in t.items() if k not in ("real", "needs")} for t in TOOLS
+            if (backend == "real" or not t.get("real")) and has.get(t.get("needs"), True)]
+
+
 def tag(line: str) -> str:
     if line.startswith("[進度]"):
         return "progress"
@@ -58,7 +118,8 @@ def quick_replies(q: dict | None, words) -> list:
         return []
     out = [QUICK[o] for o in q.get("options", []) if o in QUICK]
     if "substitute" in q.get("options", []):
-        out += [f"改成{words.color(c)}" for c in q.get("substitute_candidates") or []]
+        # 「換成」: Qwen3.5-9B Q4 reads 「改成黃色」 under a shortage question as an order change (11/30, 0/4)
+        out += [f"換成{words.color(c)}" for c in q.get("substitute_candidates") or []]
     return out
 
 
@@ -68,8 +129,10 @@ class WebChat:
     call(name) -> a callable call(cmd, **args) to the simulator server for that client name. Messages are appended to
     `log` (each with `seq`); pages read them from any seq on, so a reloaded page gets the whole conversation again."""
 
-    def __init__(self, call, llm, cfg: dict):
-        self.cfg, self.llm = cfg, llm
+    def __init__(self, call, llm, cfg: dict, backend: str = "mujoco"):
+        self.cfg, self.llm, self.backend = cfg, llm, backend
+        self.tools = tools_for(backend, cfg)
+        self.control_lock = threading.Lock()     # page buttons and tools share the control link
         self.agent = ChatAgent(call("chat-web"), llm, cfg)
         self.reporter = ChatAgent(call("chat-web-reports"), llm, cfg)
         self.control = call("chat-web-control")
@@ -112,10 +175,13 @@ class WebChat:
         self.lines(lines, after if after != before else ...)
         st = self.reporter.state()
         qn = st.get("question")
-        scene = None
-        if "storage_blocks" in st:     # the block map: what "左上角那顆" is measured against
-            scene = {"blocks": st["storage_blocks"], "frame": st.get("pick_frame"), "pan": st.get("pan_xy"),
-                     "names": {c: self.reporter.words.color(c) for c in {b["color"] for b in st["storage_blocks"]}}}
+        scene = self.scene if not st.get("active") else None     # before a task: the last 看桌面 look
+        if "storage_blocks" in st and not st["storage_blocks"] and self.scene and st.get("skill"):
+            scene = self.scene                    # an order's first look (no blocks yet): keep the last map
+        elif "storage_blocks" in st:
+            sk = st.get("skill") or {}            # (an order's first look: keep the last map until it is done)
+            scene = self._scene(st["storage_blocks"], st.get("pick_frame"), st.get("pan_xy"), st.get("placement"),
+                                sk.get("block") if sk.get("name") == "pick" else None, st.get("skipped_blocks"))
         if scene != self.scene:
             self.scene = scene
             self.put("scene", scene=scene)
@@ -124,6 +190,14 @@ class WebChat:
             self.question = card
             self.put("question", text=card[0] if card else None, qid=card[1] if card else None,
                      quick=card[2] if card else [])
+
+    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None) -> dict:
+        w = self.reporter.words
+        blocks = list(blocks) + [dict(b, reachable=True, skipped=True) for b in skipped or []]
+        return {"blocks": blocks, "frame": frame, "pan": pan, "target": target,
+                "placement": {w.color(c): n for c, n in (placement or {}).items() if n},
+                "names": {c: w.color(c) for c in {b["color"] for b in blocks}},
+                "short": {c: w.short(c) for c in {b["color"] for b in blocks}}}
 
     def run_polling(self, stop: threading.Event):
         while not stop.is_set():
@@ -152,12 +226,17 @@ class WebChat:
         if on_screen is not None:
             self.agent.q_shown = on_screen
         self.put("user", text=text)
-        threading.Thread(target=self._turn, args=(text, shown), daemon=True).start()
+        name = route(text, self.tools)
+        if name:                  # 「看一下桌面」「重新開始」: the program does it (the model would only pretend)
+            threading.Thread(target=self._tool, args=(name,), daemon=True).start()
+        else:
+            threading.Thread(target=self._turn, args=(text, shown), daemon=True).start()
         return True
 
     def _turn(self, text, shown):
         try:
             self.lines(self.agent.handle(text, shown=shown), self.agent.q_shown)
+            self.put_usage()
         except LINK_ERRORS as e:
             self.lines([f"錯誤：{e}"])
         finally:
@@ -165,10 +244,129 @@ class WebChat:
                 self.busy = False
             self.put("idle")
 
+    def _control(self, cmd: str, **args):
+        with self.control_lock:
+            return self.control(cmd, **args)
+
+    # ---- tools (the page's 「/」 list) --------------------------------------------------------------------
+    def tool(self, name: str) -> dict:
+        """Run one `run` tool now (pause / resume answer at once; the others one at a time, like a turn)."""
+        t = next((t for t in self.tools if t["name"] == name and t["kind"] == "run"), None)
+        if t is None:
+            return {"ok": False, "error": f"沒有這個工具：{name}"}
+        if name in ("pause", "resume"):
+            return self.simulator(name)
+        with self.cv:
+            if self.busy:
+                return {"ok": False, "error": "上一句還在處理"}
+            self.busy = True
+        self.put("tool", name=name, label=t["label"])
+        threading.Thread(target=self._tool, args=(name,), daemon=True).start()
+        return {"ok": True}
+
+    def _tool(self, name: str):
+        try:
+            self.lines(self.run_tool(name))
+        except RemoteError as e:
+            self.lines([f"[系統] 沒有執行：{e}"])
+        except LINK_ERRORS as e:
+            self.lines([f"錯誤：{e}"])
+        finally:
+            with self.cv:
+                self.busy = False
+            self.put("idle")
+
+    def run_tool(self, name: str) -> list:
+        w = self.agent.words
+        if name == "status":
+            st = self._control("task_state")
+            return [w.status(st)]
+        if name == "look":
+            try:
+                r = self._control("scan")
+            except RemoteError as e:  # the arm is moving / waiting: say what the last look saw, and that it is old
+                st = self._control("task_state")
+                return [f"現在不能重看（{e}）。" + (w.trays(st) or "")]
+            if r.get("looking"):      # a task is open: the executor looks; wait for it, then say what it saw
+                end = time.monotonic() + 15.0
+                n0 = self._control("task_state").get("events", 0)
+                while time.monotonic() < end:
+                    time.sleep(0.3)
+                    st = self._control("task_state")
+                    if st.get("events", 0) > n0 and st.get("skill") is None:
+                        return ["D455 剛看到：" + w.trays(st).replace("相機最近一次看到：", "")]
+                return ["[系統] D455 還在看，結果會更新在桌面俯視圖。"]
+            if "storage_blocks" in r:
+                self.scene = self._scene(r["storage_blocks"], self.cfg.get("pick_frame"), r.get("pan_xy"),
+                                         r.get("placement"))
+                self.put("scene", scene=self.scene)
+            seen = f"D455 剛看到：粉盤 {w.counts(r.get('storage'))}，米盤 {w.counts(r.get('placement'))}。"
+            return [seen + ("" if r.get("clear", True) else f"（看不清：{r.get('reason')}）")]
+        if name == "continue":
+            try:
+                self._control("task_continue")
+            except RemoteError:
+                return ["手臂沒有在待命，不用繼續。"]
+            return ["[系統] 好的，手臂重新看備料盤後繼續。"]
+        if name == "reset":
+            self._control("task_stop")
+            r = self._control("scan")
+            for a in (self.agent, self.reporter):          # a new ledger: its events start again at 0
+                a.events_seen, a.q_shown, a.followup, a.need_choice = 0, None, None, None
+                a.history, a.prev_text = [], ""
+            self.question = None
+            self.put("question", text=None, qid=None, quick=[])
+            self.scene = self._scene(r.get("storage_blocks") or [], self.cfg.get("pick_frame"), r.get("pan_xy"),
+                                     r.get("placement"))
+            self.put("scene", scene=self.scene)
+            return [f"[系統] 重新開始：帳本清空。D455 看到：粉盤 {w.counts(r.get('storage'))}，"
+                    f"米盤 {w.counts(r.get('placement'))}。可以下單了。"]
+        if name == "jog":
+            self._control("jog_start")
+            self.put("jog", active=True)
+            return ["[系統] 鍵盤操作：手臂從停放位走到起姿。到了之後用下方面板的按鍵移動；按「結束」回停放位。"]
+        if name == "park":
+            self._control("shutdown")
+            return ["[系統] 伺服器收到結束：手臂做完目前的動作後回停放位。請到伺服器終端確認支撐，扭力會關掉。"]
+        if name == "help":
+            run = "、".join(t["label"] for t in self.tools if t["kind"] == "run" and t["name"] != "help")
+            say = "；".join(f"「{t['text']}」" for t in self.tools if t["kind"] == "insert")
+            return [f"可以直接說：{say}；也可以問「現在做到哪？」「米盤上有什麼？」。",
+                    f"工具（輸入框左邊的夾爪按鈕，或在輸入框打 /）：{run}。"]
+        raise ValueError(name)
+
+    def put_usage(self):
+        """The last model call: tokens in / out, speed and the share of the context window (shown under the box).
+        Each turn sends the system prompt, the last history_turns turns and the task state, so it does not grow."""
+        rec = self.agent.transcript[-1] if self.agent.transcript else {}
+        a = (rec.get("attempts") or [{}])[-1]
+        u = a.get("usage") or {}
+        if u.get("prompt_tokens") is None:
+            return
+        if not hasattr(self, "ctx"):
+            self.ctx = getattr(self.llm, "context_size", lambda: None)()
+        self.put("usage", prompt=u["prompt_tokens"], completion=u.get("completion_tokens"), tps=u.get("tokens_per_s"),
+                 ctx=self.ctx, latency=a.get("latency_s"), history=len(self.agent.history) // 2,
+                 history_max=int(self.cfg.get("history_turns", 6)))
+
+    def jog(self, op: str, args: dict) -> dict:
+        """The page's keyboard panel: move / grip / end / state -> the server's jog_* (one step at a time)."""
+        if op not in ("move", "hold", "release", "grip", "end", "state"):
+            return {"ok": False, "error": f"unknown jog op {op}"}
+        try:
+            st = self._control("jog_" + op, **args)
+        except RemoteError as e:
+            return {"ok": False, "error": str(e).split(": ", 1)[-1]}
+        except LINK_ERRORS as e:
+            return {"ok": False, "error": f"連不上伺服器：{e}"}
+        if op == "end":
+            self.lines(["[系統] 鍵盤操作結束：手臂回起姿，再沿路線回停放位。"])
+        return {"ok": True, **st}
+
     def simulator(self, cmd: str) -> dict:
         """pause / resume: the simulator panel's buttons."""
         try:
-            r = self.control(cmd)
+            r = self._control(cmd)
         except LINK_ERRORS as e:
             return {"ok": False, "error": str(e)}
         if isinstance(r, dict) and r.get("error"):
@@ -239,6 +437,9 @@ def handler(app_ref: dict, stt: Stt):
                 self.wfile.write(body)
             elif path == "/api/info":
                 self._json(200, {"stt": stt.available, "stt_error": stt.error})
+            elif path == "/api/tools":
+                app = app_ref["app"]
+                self._json(200, {"tools": app.tools if app else []})
             elif path == "/api/events":
                 self._events()
             else:
@@ -289,6 +490,11 @@ def handler(app_ref: dict, stt: Stt):
                 return self._json(200 if ok else 409, {"ok": ok})
             if path in ("/api/pause", "/api/resume"):
                 return self._json(200, app.simulator(path.rsplit("/", 1)[1]))
+            if path == "/api/jog":
+                op = str(req.pop("op", ""))
+                return self._json(200, app.jog(op, req))
+            if path == "/api/tool":
+                return self._json(200, app.tool(str(req.get("name", ""))))
             self._json(404, {"error": "not found"})
 
     return H
@@ -320,7 +526,7 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
             colors = a.block_colors.split(",") if a.block_colors else None
             opts = {"block_colors": colors, "blocks": len(colors)} if colors else {}
             Link(a.backend, "chat-web-load")("load_experiment", name=a.experiment, options=opts)
-        app = WebChat(lambda name: Link(a.backend, name), llm, cfg)
+        app = WebChat(lambda name: Link(a.backend, name), llm, cfg, a.backend)
         app.log = list(app_ref["boot"])          # keep the start-up messages and their seq numbers
         if a.load:
             app.lines([f"[系統] 已載入 {a.experiment}：{a.block_colors or '預設積木'}"])

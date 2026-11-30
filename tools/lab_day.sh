@@ -35,10 +35,13 @@
 #     reach        finals: d455 + arm over a chosen block (park -> start -> hover, nudge, k logs the aim)
 #     task-server  the real arm behind the chat (tools/real_task_server.py; this terminal is the operator console);
 #                  FAKE_TABLE=blue,blue,red,yellow for a simulated table, STANDBY_AFTER=2 for the finals shortage step
+#     grasp-map    program-grasp success map: grasp-map plush | block (guided trials per pink cell; LABEL=v2 names
+#                  the parameter set); grasp-map report plush | block draws outputs/grasp_map/<object>.png
 #     chat-web     chat page on the real arm (Q4=1: llama.cpp Q4_K_M on this PC; LLM_URL / LLM_MODEL: another service)
 #     d455-restore re-mounted D455: live height / tilt vs the target pose from the table plane, reference edges for
 #                  the in-plane position (--once: report only); then d455-capture / d455-fit
 #     d455-capture finals: torque off, follower moved by hand to ~8 poses -> D455 depth + readings (camera pose)
+#     corr-fit     sag correction CORR from the reach aim checks (k) taken with the current POSE
 #     d455-fit     fit the D455 pose from the capture (uv / MuJoCo) -> outputs/d455/pose_<date>.json; use POSE=...
 #     joints       read-only live joint readout; Enter + label saves a sample
 #     torque       read-only per-joint torque readback of the follower (end of day: all must be 0)
@@ -247,7 +250,17 @@ PYEOF
       need "$ROUTE" "$TRAYS"
       "$PY" tools/real_task_server.py --config "$CONFIG" --route "$ROUTE" --trays "$TRAYS" --serial "$D455" \
           ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${STANDBY_AFTER:+--standby-after "$STANDBY_AFTER"} \
-          ${PLUSH_POLICY:+--plush-policy "$PLUSH_POLICY"} "$@"
+          ${PLUSH_POLICY:+--plush-policy "$PLUSH_POLICY"} ${LABEL:+--trial-label "$LABEL"} "$@"
+    fi ;;
+  grasp-map)
+    # docs/grasp-refine.md: measure a program grasp per cell, before / after a refinement round
+    obj="${1:-plush}"; shift || true
+    if [[ "$obj" == report ]]; then
+      "$PY" tools/grasp_map.py report --object "${1:-plush}" --trays "$TRAYS" ${POSE:+--pose "$POSE"}
+    else
+      need "$ROUTE" "$TRAYS"
+      "$PY" tools/grasp_map.py "$obj" --config "$CONFIG" --route "$ROUTE" --trays "$TRAYS" --serial "$D455" \
+          ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${LABEL:+--trial-label "$LABEL"} "$@"
     fi ;;
   chat-web)
     # Chat page (progress, quick replies, pause / resume, push-to-talk) on --backend real; open http://127.0.0.1:8765
@@ -261,6 +274,9 @@ PYEOF
         --reference "$REFERENCE" "$@" ;;
   d455-capture)
     "$PY" tools/finals_calib.py capture --serial "$D455" --config "$CONFIG" --out "outputs/d455/capture-$DATE-$(date +%H%M)" "$@" ;;
+  corr-fit)
+    # Sag correction from the aim checks taken (reach, k) with the current POSE; prints export CORR=...
+    "$PY" tools/corr_fit.py ${POSE:+--pose "$POSE"} ${CORR:+--current "$CORR"} "$@" ;;
   d455-fit)
     cap="${CAPTURE:-$(ls -d outputs/d455/capture-* | tail -1)}"
     MENAGERIE_DIR="${MENAGERIE_DIR:-$ROOT/outputs/mujoco_menagerie}" uv run -q --with opencv-python-headless \

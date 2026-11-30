@@ -56,7 +56,8 @@ def test_plan_rejects_and_notes():
     assert plan(I("order_total", []), ST, W, 8).kind == "say"
     a = plan(I("order_total", [("purple", 1)]), ST, W, 8)    # not on the table: sent, with a note
     assert a.kind == "send" and "紫色" in a.text
-    assert plan(I("answer", choice="return"), ST, W, 8).text == "目前沒有待回答的問題。"
+    a = plan(I("answer", choice="return"), ST, W, 8)          # no question: says so, with the progress
+    assert a.kind == "say" and a.text.startswith("目前沒有待回答的問題。") and "還要：紅色 2" in a.text
     assert plan(I("stop"), ST, W, 8).kind == "say" and plan(I("bogus"), ST, W, 8).kind == "say"
 
 
@@ -779,3 +780,74 @@ def test_default_config_keeps_the_measured_schema_and_prompt():
     agent = ChatAgent(lambda *a, **k: {}, ReplayLLM([]), CFG)
     assert "order_pick" not in agent.schema["properties"]["intent"]["enum"]
     assert "pick_ref" not in agent.schema["properties"] and "order_pick" not in agent.system
+
+
+DONE = {"active": True, "colors_in_scene": ["blue", "red", "yellow"], "state": "done",
+        "ledger": {"revision": 2, "target": {"yellow": 1, "blue": 1}, "delivered": {"yellow": 1, "blue": 1},
+                   "need": {}, "over": {}},
+        "holding": None, "question": None, "placement": {"yellow": 1, "blue": 1}, "storage": {"blue": 1, "red": 1}}
+
+
+def test_finals_chat_after_a_done_order_standby_and_free_questions():
+    """11/30 on the real arm: a new 「我要…」 after a done order adds (no_return: nothing is taken back), 「好了，
+    繼續」 at the standby continues, a free question is answered but never promises a motion."""
+    a = plan(I("order_total", [("dark_green", 1)]), DONE, W, 8, "深綠", keep_delivered=True)
+    assert a.args == {"counts": {"dark_green": 1}, "mode": "set"}
+    assert a.text == "好的，需求改為 黃色 1、藍色 1、深綠色 1（米盤上已經有的照算）。（相機上次沒看到深綠色積木，取料前會再看一次，沒有就會問你。）"
+    a = plan(I("order_total", [("yellow", 1), ("blue", 1), ("dark_green", 1)]), DONE, W, 8, "要黃藍深綠",
+             keep_delivered=True)
+    assert a.args["mode"] == "set" and "黃色 1、藍色 1、深綠色 1" in a.text
+    a = plan(I("order_total", [("red", 1)]), DONE, W, 8, "全部改成一顆紅色", keep_delivered=True)
+    assert a.args["mode"] == "total"                           # said as the whole order
+    assert plan(I("order_total", [("red", 1)]), DONE, W, 8, "我要一顆紅色").args["mode"] == "total"   # default
+    wait = dict(DONE, state="waiting", waiting_operator=True)
+    for said, intent in (("好了，繼續", "answer"), ("夾取", "clarify"), ("藍色拿走了", "status")):
+        a = plan(I(intent), wait, W, 8, said)
+        assert (a.kind, a.cmd, a.args) == ("send", "task_continue", {})
+    assert "好了，繼續" in plan(I("answer", choice="return"), wait, W, 8, "放回去").text
+    assert plan(I("order_add", [("red", 1)]), wait, W, 8, "好了，再加一顆紅色").cmd == "task_order"
+    assert plan(I("order_add", [("blue", 1)]), wait, W, 8, "繼續夾藍色").cmd == "task_continue"   # 11/30: not +1
+    assert plan(I("order_set", [("blue", 1)]), wait, W, 8, "好了，繼續").cmd == "task_continue"   # no colour said
+    a = plan(I("reject", reply="無法直接控制機械臂，請使用「order_total」下單。"), DONE, W, 8)
+    assert a.kind == "say" and "order_" not in a.text
+    assert plan(I("clarify", reply="是指深綠色（dark_green）嗎？"), DONE, W, 8).text == "是指深綠色嗎？"
+    assert plan(I("status"), DONE, W, 8).text.endswith("相機最近一次看到：米盤 黃色 1、藍色 1，粉盤 藍色 1、紅色 1。")
+    assert plan(I("chat", reply="米盤上有一顆黃色和一顆藍色。"), DONE, W, 8).text == "米盤上有一顆黃色和一顆藍色。"
+    assert "請直接下單" in plan(I("chat", reply="好的，我來幫你夾紅色。"), DONE, W, 8).text
+    assert "chat" not in schema(list(CFG["colors"]), 8)["properties"]["intent"]["enum"]
+    assert "chat" in schema(list(CFG["colors"]), 8, free_chat=True)["properties"]["intent"]["enum"]
+
+
+def test_guards_for_the_phrasings_the_q4_model_got_wrong_every_time():
+    """11/30 finals semantic test (configs/chat/finals_utterances.yaml): misses repeated 2/2 are fixed in the program."""
+    from agentic_sim.chat.intent import carry_pick_ref
+    a = plan(I("order_set", [("red", 1)]), DONE, W, 8, "全部改成一顆紅色", keep_delivered=True)
+    assert a.args == {"counts": {"red": 1}, "mode": "total"}
+    assert plan(I("order_set", [("blue", 2)]), ST, W, 8, "不對，是兩顆藍色").args["mode"] == "total"
+    assert plan(I("order_set", [("red", 2)]), ST, W, 8, "紅色只要兩顆就好").args["mode"] == "set"   # unchanged
+    q = {"id": 2, "kind": "shortage", "options": ["substitute", "reduce", "wait"], "missing": {"blue": 1},
+         "available": {"red": 2, "yellow": 1}, "delivered": {"red": 1, "blue": 1}, "text": ""}
+    short = dict(ST, question=q, state="waiting")
+    a = plan(I("order_total", [("yellow", 1)]), short, W, 8, "用黃的")
+    assert (a.cmd, a.args) == ("task_answer", {"id": 2, "choice": "substitute", "color": "yellow"})
+    assert plan(I("order_add", [("yellow", 1)]), short, W, 8, "再加一顆黃色").cmd == "task_order"
+    a = plan(I("order_pick", [("blue", 1)], pick_ref="nearest"), DONE, W, 8, "第二顆藍色")
+    assert a.kind == "say" and a.reply == "ask" and "最左邊" in a.text
+    d = carry_pick_ref(I("order_set", [("blue", 1)], pick_ref=None), "藍色", "我要最左邊那顆", W)
+    assert (d["intent"], d["pick_ref"], d["items"]) == ("order_pick", "leftmost", [{"color": "blue", "count": 1}])
+    assert carry_pick_ref(I("order_set", [("blue", 1)]), "藍色", "我要兩顆紅色", W)["intent"] == "order_set"
+    st3 = dict(DONE, storage_blocks=[{"block": 1, "color": "blue", "xy": [0.23, 0.12], "reachable": True},
+                                     {"block": 2, "color": "blue", "xy": [0.28, 0.16], "reachable": True}],
+               pick_frame={"up": [1, 0], "left": [0, 1], "tie_m": 0.015}, pan_xy=[0.023, 0.021])
+    a = plan(I("order_pick", [("blue", 1)], pick_ref="bottom_left"), st3, W, 8, "下面那顆藍色")
+    assert a.args["pick"] == {"color": "blue", "ref": "nearest"}
+    a = plan(I("chat", reply="好的，我會加快處理速度。"), DONE, W, 8, "轉快一點")
+    assert a.reply == "reject" and "做不到" in a.text
+
+
+def test_finals_notes_for_a_dropped_delivered_colour_and_an_unseen_delivery():
+    a = plan(I("order_set", [("red", 0), ("yellow", 1)]), dict(DONE, ledger=dict(DONE["ledger"],
+             target={"red": 1}, delivered={"red": 1})), W, 8, "紅色改成黃色", keep_delivered=True)
+    assert "紅色 1 已經在米盤，手臂不會夾回" in a.text
+    e = {"kind": "task_done", "placement": {"blue": 2}, "ledger": {"delivered": {"blue": 2, "light_green": 1}}}
+    assert "相機在米盤沒看到：淺綠色 1" in W.event(e)

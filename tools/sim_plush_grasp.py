@@ -13,6 +13,8 @@
                   so only the top of the tram is between the fingers
      tram_end     across the tram body at one end (beside the head), fingers lower on the tram
      head         across the dog's head (about 52 mm), fingers in the head's middle height
+     real         the real arm's program grasp (agentic_sim.real_plush.grasp_plan with configs/real_plush.json
+                  "grasp") from a detection made of the true pose: checks the real plan's geometry and parameters
    Success: the plush rose at least 45 mm and moved less than 5 mm relative to the gripper during the 1 s hold.
    --yaws repeats each grasp with other plush yaws (in the pink tray corner every yaw clears the walls; the scene's
    block sits at plush.block_xy[0], clear of the plush).
@@ -152,6 +154,15 @@ def grasp_plan(rig: Rig, kind: str) -> dict:
     """EE grasp point, opening direction and controller yaw offset for a grasp kind."""
     pos, R = rig.plush_pose()
     ax_len, ax_w = R[:2, 0] / np.linalg.norm(R[:2, 0]), R[:2, 1] / np.linalg.norm(R[:2, 1])
+    if kind == "real":   # the real arm's plan (agentic_sim.real_plush.grasp_plan) from a detection made of the true pose
+        from agentic_sim.real_plush import grasp_plan as real_plan
+        head = pos[:2] + R[:2, :2] @ np.array(P.HEAD_POS[:2])
+        plan = real_plan({"x": pos[0], "y": pos[1], "z_top": pos[2] + P.TOTAL_HEIGHT, "head": head.tolist()},
+                         rig.ctrl.pan[:2])
+        ee = np.array(plan["xyz"])
+        radial = math.atan2(ee[1] - rig.ctrl.pan[1], ee[0] - rig.ctrl.pan[0]) + rig.ctrl.p.finger_heading
+        return {"ee": ee, "yaw_offset": (plan["yaw"] - radial + math.pi) % (2 * math.pi) - math.pi,
+                "width_mm": 2 * P.HEAD_RADII[1] * 1000, "lift": plan["lift_z"] - ee[2], "version": plan["version"]}
     if kind == "head":
         width, centre, z = 2 * P.HEAD_RADII[1], pos[:2] + R[:2, :2] @ np.array(P.HEAD_POS[:2]), pos[2] + P.HEAD_POS[2]
     elif kind == "tram_width":
@@ -195,7 +206,7 @@ def run_grasp(kind: str, scene_path: str = SCENE, yaw_deg: float | None = None) 
         jaw = float(rig.d.qpos[rig.sc.jaw_qpos])
         out["jaw_closed"] = jaw_geometry(rig.m, mujoco.MjData(rig.m), rig.sc.jaw_qpos, jaw)
         out["contacts_closed"] = rig.finger_contacts()
-        rig.move_to(ee + [0, 0, LIFT], plan["yaw_offset"], speed=0.03)
+        rig.move_to(ee + [0, 0, plan.get("lift", LIFT)], plan["yaw_offset"], speed=0.03)
         rel0 = rig.plush_in_gripper()
         z_lift = rig.plush_pose()[0][2] - p0[2]
         rig.hold_steps(HOLD_S)

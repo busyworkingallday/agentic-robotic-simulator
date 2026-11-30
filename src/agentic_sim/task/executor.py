@@ -286,6 +286,8 @@ class TaskExecutor:
         self.skill_counts[key] = self.skill_counts.get(key, 0) + 1
         params.setdefault("color", c)
         params["nth"] = self.skill_counts[key]
+        if cls.name == "pick" and params.get("purpose") != "retrieve":   # 「第幾顆」: the block it delivers, so a
+            params["nth"] = self.skill_counts.get(("place", c), 0) + 1   # missed grasp's retry keeps its number
         self.skill = cls(self, **params)
         self.state = "running"
         self.emit("skill_start", skill=cls.name, **{k: v for k, v in params.items() if k != "holding"})
@@ -738,6 +740,8 @@ class TaskExecutor:
                "pan_xy": [float(x) for x in self.ctrl.pan[:2]]}
         if self.obs is not None:
             out["storage_blocks"] = self.storage_blocks()
+            out["skipped_blocks"] = [{"block": b, "color": self.color(b), "xy": self.block_xy(b)}   # missed: left
+                                     for b in sorted(self.skipped) if b not in self.delivered_blocks]
         return out
 
     def panel_lines(self) -> list:

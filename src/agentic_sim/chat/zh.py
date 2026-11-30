@@ -61,11 +61,13 @@ class Words:
             missing = "、".join(f"{NUM.get(n, n)}{self.short(c)}" for c, n in (q.get("missing") or {}).items())
             refill = "、".join(self.short(c) for c in (q.get("missing") or {}))
             head = f"{done}已放好，" if done else ""
-            return (f"{head}還缺{missing}。要改成{self.short(cands[0])}的，還是等你補{refill}？（問題 {q['id']}）")
-        if k == "shortage":
+            return (f"{head}還缺{missing}。要換成{self.short(cands[0])}的，還是等你補{refill}？（問題 {q['id']}）")
+        if k == "shortage":       # the choices the question really has (the finals: substitute / wait only)
+            ways = [w for o, w in (("substitute", "換成其他顏色"), ("reduce", "減少數量"), ("wait", "等補料"))
+                    if o in q.get("options", [])]
             return (f"已交付 {self.counts(q.get('delivered'))}，還缺 {self.counts(q.get('missing'))}，來源盤已經沒有了。"
-                    f"來源盤剩下：{self.counts(q.get('available'))}。要換成其他顏色、減少數量，還是等補料？"
-                    f"（問題 {q['id']}）")
+                    f"來源盤剩下：{self.counts(q.get('available'))}。要{'、'.join(ways[:-1]) + '，還是' if len(ways) > 1 else ''}"
+                    f"{ways[-1] if ways else '怎麼處理'}？（問題 {q['id']}）")
         return f"{q.get('text', '')}（問題 {q.get('id')}）"
 
     # ---- executor events -> reports (None = not reported in the chat) ---------------------------------
@@ -88,9 +90,22 @@ class Words:
             if e.get("over", 0) > 0:
                 return f"{self.color(e['color'])}多交了 {e['over']} 顆，會從放置盤取回來源盤。"
             return f"{self.color(e['color'])}比需求多 {e['delivered'] - e['target']} 顆（你同意送出的），不取回。"
+        if k == "round_time" and e.get("delivered"):
+            arm = e["seconds"] - e.get("waited", 0.0)
+            mmss = lambda s: f"{int(s // 60)} 分 {round(s % 60)} 秒" if s >= 60 else f"{round(s)} 秒"   # noqa: E731
+            return (f"計時：這一輪交付 {e['delivered']} 顆，共 {mmss(e['seconds'])}" +
+                    (f"（含待命 {mmss(e['waited'])}）" if e.get("waited") else "") +
+                    f"，手臂平均每顆 {round(arm / e['delivered'])} 秒。")
+        if k == "waiting_operator":
+            return (f"已送出 {e.get('delivered')} 顆，手臂回停放位待命。處理完（例如取走缺料的方塊）後，"
+                    f"說「好了，繼續」，或在伺服器終端按 c。")
+        if k == "operator_continue":
+            return "收到，手臂重新看備料盤後繼續。"
         if k == "task_done":
-            return (f"完成：放置盤有 {self.counts(e.get('placement'))}，帳本核對過的交付是 "
-                    f"{self.counts(e['ledger']['delivered'])}。")
+            seen, led = e.get("placement") or {}, e["ledger"]["delivered"]
+            unseen = {c: n - seen.get(c, 0) for c, n in led.items() if n > seen.get(c, 0)}
+            return (f"完成：放置盤有 {self.counts(seen)}，帳本核對過的交付是 {self.counts(led)}。"
+                    + (f"相機在米盤沒看到：{self.counts(unseen)}（被拿走了，或認不出來）。" if unseen else ""))
         if k == "order_rejected":
             return f"異常：需求沒有套用，帳本維持原樣（{e.get('reason', '')}）。"
         if k == "answer_rejected":
@@ -104,7 +119,8 @@ class Words:
             return (f"{REF_ZH.get(e.get('ref'), '')}那顆{self.item(e['color'])}在手臂範圍外，夾不到，"
                     f"已從需求拿掉這一顆。{more}")
         if k == "block_skipped":
-            return f"異常：{self.item(e['color'])}夾取失敗 {e.get('attempts')} 次，先跳過。"
+            return (f"這顆{self.item(e['color'])}夾了 {e.get('attempts')} 次沒夾到，先跳過、改夾其他同色的。"
+                    f"它還在粉盤上（俯視圖標成橘框）；擺正後說「看一下桌面」或「好了，繼續」，會再試它。")
         if k == "skill_done":
             return f"異常：{e['skill']} 動作{'失敗' if e['status'] == 'failed' else '結果不確定'}（{e.get('failure_reason', '')}）。"
         return None
@@ -135,8 +151,14 @@ class Words:
             return "回到待命位置…"
         return None
 
+    def trays(self, st: dict) -> str:
+        """What the D455 saw at the last look: the beige (placement) and pink (storage) trays."""
+        if "placement" not in st and "storage" not in st:
+            return ""
+        return f"相機最近一次看到：米盤 {self.counts(st.get('placement'))}，粉盤 {self.counts(st.get('storage'))}。"
+
     def status(self, st: dict) -> str:
-        """Progress from the ledger only (what the executor has verified)."""
+        """Progress from the ledger (what the executor has verified), then what the camera saw."""
         if not st.get("active"):
             return "目前沒有任務。可以直接說要什麼，例如「我要三顆紅色」。"
         led = st["ledger"]
@@ -150,6 +172,8 @@ class Words:
         parts.append(f"手上：{self.color(h['color'])}" if h else "手上：沒有")
         state = {"running": "進行中", "waiting": "等待中", "done": "已完成", "idle": "待命"}.get(st.get("state"), "")
         text = "；".join(parts) + f"。狀態：{state}。"
+        if st.get("waiting_operator"):
+            text += " 手臂在停放位待命，處理完請說「好了，繼續」。"
         if st.get("question"):
             text += " 待回答：" + self.question(st["question"])
-        return text
+        return text + self.trays(st)

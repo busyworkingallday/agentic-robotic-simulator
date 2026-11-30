@@ -72,9 +72,25 @@ button { font: inherit; cursor: pointer; }
 
 .map { margin: 0 16px 8px; padding: 8px 12px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
 .map[hidden] { display: none; }
-.map summary { cursor: pointer; color: var(--muted); font-size: 12.5px; user-select: none; }
-.map svg { display: block; width: 100%; max-height: 96px; margin-top: 6px; }
-.map .legend { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.map summary { cursor: pointer; user-select: none; display: flex; align-items: baseline; gap: 8px; list-style: none; }
+.map summary::-webkit-details-marker { display: none; }
+.map summary .t { font-weight: 650; font-size: 13.5px; }
+.map summary .sub { color: var(--muted); font-size: 12px; }
+.map summary .place { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+.map summary .place b { color: var(--text); font-weight: 600; }
+.map svg { display: block; width: 100%; max-height: 190px; margin-top: 6px; }
+.map .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; margin-top: 4px; align-items: center; }
+.map .legend .say { flex-basis: 100%; }
+.map .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #3e63dd; margin-right: 5px; vertical-align: -1px; }
+.map .sw.off { background: transparent; border: 1.2px dashed #3e63dd; opacity: .6; }
+.map .sw.skip { border: 2px dashed #f76b15; }
+.map .sw.ring { background: transparent; border: 2px solid var(--progress); border-radius: 50%; }
+.map .arm { fill: var(--surface-2); stroke: var(--muted); }
+.map .tray { fill: color-mix(in srgb, #f0a5c0 22%, transparent); stroke: #e48aae; }
+.map .lbl { fill: var(--muted); font-size: 11px; }
+.map .blk-t { font-size: 10px; font-weight: 700; pointer-events: none; }
+.map .target { fill: none; stroke: var(--progress); stroke-width: 2.4; animation: pulse 1.2s ease-in-out infinite; }
+.map .reach { stroke: var(--progress); stroke-dasharray: 3 3; stroke-width: 1.4; }
 main { flex: 1; overflow-y: auto; padding: 8px 16px 16px; scroll-behavior: smooth; }
 .empty { color: var(--muted); text-align: center; margin-top: 18vh; }
 .empty p { margin: 4px 0 14px; }
@@ -98,7 +114,50 @@ main { flex: 1; overflow-y: auto; padding: 8px 16px 16px; scroll-behavior: smoot
 .thinking i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
 .thinking i:nth-child(2) { animation-delay: .2s; } .thinking i:nth-child(3) { animation-delay: .4s; }
 
-footer { padding: 10px 16px 16px; }
+footer { padding: 10px 16px 16px; position: relative; }
+.tools {
+  position: absolute; left: 16px; right: 16px; bottom: calc(100% - 4px); max-height: 50vh; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 6px 24px rgba(16, 24, 40, .14);
+  padding: 6px; animation: rise .14s ease-out; z-index: 5;
+}
+.tools[hidden] { display: none; }
+.tools .head { color: var(--muted); font-size: 12px; padding: 2px 8px 6px; }
+.tool { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; border: 0; background: transparent;
+  color: var(--text); border-radius: 8px; padding: 7px 10px; }
+.tool.on { background: var(--surface-2); }
+.tool { align-items: center; }
+.tool .ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none;
+  background: var(--surface-2); color: var(--accent); }
+.tool .ico.warn { color: var(--error); }
+.tool .ico svg { width: 16px; height: 16px; }
+.tool .name { font-weight: 600; white-space: nowrap; }
+.toolbtn { color: var(--accent); }
+.row.toolrun { justify-content: flex-end; }
+.row.toolrun .bubble { display: inline-flex; gap: 6px; align-items: center; background: var(--surface-2); color: var(--text);
+  border-color: var(--border); font-size: 13.5px; padding: 5px 11px; border-bottom-right-radius: 4px; }
+.row.toolrun svg { width: 15px; height: 15px; color: var(--accent); }
+.tool .kind { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; flex: none; }
+.tool .desc { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.confirm { padding: 8px 10px; }
+.jog { margin: 0 16px 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface);
+  border: 1.5px solid var(--accent); box-shadow: var(--shadow); animation: rise .18s ease-out; }
+.jog[hidden] { display: none; }
+.jog-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.jog-head b { font-size: 14px; }
+.jog-head .pos { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; flex: 1; min-width: 180px; }
+.jog-body { display: flex; gap: 16px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.pad { display: grid; grid-template-columns: repeat(3, 46px); gap: 5px; }
+.pad .k, .grip .k { height: 42px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text); display: grid; place-items: center; line-height: 1.05; font-size: 11px; transition: transform .08s, background .12s; }
+.pad .k b, .grip .k b { font-size: 14px; }
+.pad .k.on, .grip .k.on { background: var(--accent); color: var(--accent-text); transform: scale(.95); }
+.grip { display: grid; grid-template-columns: 46px 46px; gap: 5px; }
+.jog-side { color: var(--muted); font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+.jog-side select { font: inherit; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.jog .msg { min-height: 18px; font-size: 12.5px; margin-top: 6px; color: var(--muted); }
+.jog .msg.err { color: var(--error); }
+.confirm p { margin: 0 0 8px; }
+.confirm .btn + .btn { margin-left: 6px; }
 .composer {
   display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 16px;
   background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
@@ -118,7 +177,14 @@ textarea {
 .icon:disabled { opacity: .45; cursor: default; }
 .icon.rec { background: var(--error); color: #fff; animation: pulse 1.2s ease-in-out infinite; }
 .icon svg { width: 18px; height: 18px; }
-.hint { color: var(--muted); font-size: 12px; margin: 6px 4px 0; min-height: 18px; }
+.under { display: flex; gap: 12px; align-items: baseline; margin: 6px 4px 0; min-height: 18px; }
+.hint { color: var(--muted); font-size: 12px; flex: 1; }
+.usage { color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.usage b { font-weight: 600; }
+.usage .bar { display: inline-block; width: 46px; height: 5px; border-radius: 3px; background: var(--surface-2);
+  vertical-align: middle; margin: 0 4px; overflow: hidden; }
+.usage .bar i { display: block; height: 100%; background: var(--progress); }
+.usage .bar i.high { background: var(--error); }
 
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
@@ -145,23 +211,54 @@ textarea {
   </section>
 
   <details class="map" id="map" hidden open>
-    <summary>備料盤（上＝<span id="upword">遠離手臂</span>）</summary>
-    <svg id="mapsvg" viewBox="0 0 100 60" preserveAspectRatio="xMidYMid meet"></svg>
-    <div class="legend">虛線＝手臂夾不到。說「左上角那顆紅色」時以這張圖的方向為準。</div>
+    <summary><span class="t">桌面俯視</span><span class="sub">站在手臂後方往前看</span><span class="place" id="mapplace"></span></summary>
+    <svg id="mapsvg" viewBox="0 0 320 170" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="legend">
+      <span><i class="sw"></i>夾得到</span><span><i class="sw off"></i>夾不到</span><span><i class="sw ring"></i>正在夾</span><span><i class="sw skip"></i>夾空先跳過</span>
+      <span class="say">說「最左邊那顆藍色」時，左右遠近就照這張圖。</span>
+    </div>
   </details>
 
   <main id="log">
     <div class="empty" id="empty">
       <p>直接說要什麼，例如：</p>
       <div class="quick">
-        <button class="chip example">我要兩顆紅色、一顆藍色，藍色先放</button>
+        <button class="chip example">兩藍一紅，紅色先放</button>
+        <button class="chip example">我要最左邊那顆藍色</button>
+        <button class="chip example">再拿最遠那顆藍色</button>
         <button class="chip example">現在做到哪？</button>
       </div>
     </div>
   </main>
 
+  <section class="jog" id="jog" hidden>
+    <div class="jog-head"><b>鍵盤操作</b><span class="pos" id="jogpos">走到起姿中…</span>
+      <button class="btn warn" id="jogend">結束（回停放位）</button></div>
+    <div class="jog-body">
+      <div class="pad">
+        <button class="k" data-k="q"><b>Q</b>腕↺</button><button class="k" data-k="w"><b>W</b>前</button><button class="k" data-k="e"><b>E</b>腕↻</button>
+        <button class="k" data-k="a"><b>A</b>左</button><button class="k" data-k="s"><b>S</b>後</button><button class="k" data-k="d"><b>D</b>右</button>
+        <button class="k" data-k="r"><b>R</b>上</button><span></span><button class="k" data-k="f"><b>F</b>下</button>
+      </div>
+      <div class="grip"><button class="k" data-k="o"><b>O</b>張開</button><button class="k" data-k="c"><b>C</b>閉合</button></div>
+      <div class="jog-side">
+        <label>速度 <select id="jogspeed"><option selected>40</option><option>60</option><option>80</option></select> mm/s，轉腕 20°/s</label>
+        <span>按住就動、放開就停；可以同時按兩個方向</span>
+        <span>方向照站在手臂後方往前看；點輸入框打字時按鍵不會動手臂</span>
+      </div>
+    </div>
+    <div class="msg" id="jogmsg"></div>
+  </section>
   <footer>
+    <div class="tools" id="tools" hidden></div>
     <div class="composer">
+      <button class="icon toolbtn" id="toolbtn" title="工具：手臂能做的事（也可以在輸入框打 /）" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3.5 21h9"/><path d="M5.5 21v-2.5h5V21"/><path d="M8 18.5 10.5 10"/><path d="M10.5 10 17.5 7"/>
+          <circle cx="8" cy="18.5" r="1.3" fill="currentColor"/><circle cx="10.5" cy="10" r="1.6" fill="currentColor"/>
+          <path d="M17.5 7l2.8-2.3M17.5 7l3.4.9"/><rect x="18.3" y="10.6" width="3.4" height="3.4" rx=".6" fill="currentColor" stroke="none" opacity=".55"/>
+        </svg>
+      </button>
       <textarea id="input" rows="1" placeholder="輸入需求，Enter 送出" disabled></textarea>
       <button class="icon" id="mic" title="按住說話" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -170,7 +267,7 @@ textarea {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
     </div>
-    <div class="hint" id="hint"></div>
+    <div class="under"><div class="hint" id="hint"></div><div class="usage" id="usage" hidden></div></div>
   </footer>
 </div>
 
@@ -264,13 +361,15 @@ function handle(m) {
     case "status": setStatus(m.text, ready ? "ok" : ""); break;
     case "fatal": setStatus("無法啟動", "bad"); addRow("error", m.text); break;
     case "ready":
-      ready = true; input.disabled = false; micBtn.disabled = false; setBusy(false); input.focus();
+      ready = true; input.disabled = false; micBtn.disabled = false; $("toolbtn").disabled = false; setBusy(false); input.focus();
+      loadTools();
       setStatus($("status").textContent, "ok");
       break;
     case "conn":
       if (!m.ok) setStatus("模擬器連線中斷，重試中…", "bad"); else setStatus($("status").textContent, "ok");
       break;
     case "user": addRow("user", m.text); break;
+    case "tool": addToolRow(m.name, m.label); break;
     case "lines":
       for (const l of m.lines) addRow(l.tag, l.text);
       if ("qid" in m) displayed(m.qid);
@@ -279,7 +378,24 @@ function handle(m) {
     case "idle": setBusy(false); break;
     case "scene": drawMap(m.scene); break;
     case "paused": $("pause").hidden = m.paused; $("resume").hidden = !m.paused; break;
+    case "usage": showUsage(m); break;
+    case "jog": if (m.active) openJog(); break;
   }
+}
+
+function showUsage(m) {
+  // one turn = system prompt + the last few turns + the task state: the share stays about the same as the chat grows
+  const el = $("usage"), fmt = (n) => Number(n).toLocaleString();
+  const pct = m.ctx ? Math.round(100 * (m.prompt + (m.completion || 0)) / m.ctx) : null;
+  el.innerHTML = "";
+  const add = (html) => { const s = document.createElement("span"); s.innerHTML = html; el.appendChild(s); };
+  if (pct !== null) add(`上下文 <b>${fmt(m.prompt + (m.completion || 0))}</b>／${fmt(m.ctx)}<span class="bar"><i style="width:${Math.min(100, pct)}%"${pct > 80 ? ' class="high"' : ""}></i></span>${pct}%`);
+  else add(`輸入 <b>${fmt(m.prompt)}</b> tokens`);
+  if (m.tps) add(` · <b>${m.tps}</b> tok/s`);
+  if (m.latency) add(` · ${m.latency.toFixed(1)} 秒`);
+  el.title = `這一句送給模型：輸入 ${fmt(m.prompt)} tokens（規則＋最近 ${m.history}/${m.history_max} 輪對話＋任務狀態），輸出 ${fmt(m.completion || 0)} tokens。` +
+    `對話只保留最近 ${m.history_max} 輪，所以聊再久也不會一直變長。`;
+  el.hidden = false;
 }
 
 function connect() {
@@ -288,34 +404,68 @@ function connect() {
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) setTimeout(connect, 1000); };
 }
 
-// ---- block map: screen up = frame.up, screen left = frame.left -----------------------------------------------
+// ---- table map, seen from behind the arm: screen up = frame.up (away from the arm), screen left = frame.left -------
 const SWATCH = { red: "#e5484d", orange: "#f76b15", yellow: "#f5d90a", light_green: "#94ce4a", dark_green: "#2f7d3a",
-  blue: "#3e63dd", cyan: "#23b0c9", purple: "#8e4ec6" };
+  blue: "#3e63dd", cyan: "#23b0c9", purple: "#8e4ec6", plush: "#c98b4b" };
+const LIGHT = new Set(["yellow", "light_green", "cyan"]);
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
 function drawMap(scene) {
   const box = $("map"), svg = $("mapsvg");
   if (!scene || !scene.blocks.length) { box.hidden = true; return; }
-  const f = scene.frame || { up: [1, 0], left: [0, 1] };
-  const pts = scene.blocks.map((b) => ({ ...b, sx: -(b.xy[0] * f.left[0] + b.xy[1] * f.left[1]),
-                                              sy: -(b.xy[0] * f.up[0] + b.xy[1] * f.up[1]) }));
-  const xs = pts.map((p) => p.sx), ys = pts.map((p) => p.sy);
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 0.08);
-  const k = 44 / span, r = Math.min(5, 0.03 * k / 2 + 2);
+  const f = scene.frame || { up: [1, 0], left: [0, 1] }, pan = scene.pan || [0, 0];
+  const scr = (xy) => { const d = [xy[0] - pan[0], xy[1] - pan[1]];      // metres right of / below the arm on screen
+    return [-(d[0] * f.left[0] + d[1] * f.left[1]), -(d[0] * f.up[0] + d[1] * f.up[1])]; };
+  const pts = scene.blocks.map((b) => ({ ...b, s: scr(b.xy) }));
+  // fit the blocks (the tray) to the view; the arm is a marker on the bottom edge, in its direction
+  const W = 320, H = 170, TOP = 24, BOT = 36, SIDE = 34;
+  let x0 = Math.min(...pts.map((p) => p.s[0])) - 0.03, x1 = Math.max(...pts.map((p) => p.s[0])) + 0.03;
+  let y0 = Math.min(...pts.map((p) => p.s[1])) - 0.03, y1 = Math.max(...pts.map((p) => p.s[1])) + 0.03;
+  const grow = (lo, hi, min) => { const d = Math.max(0, min - (hi - lo)) / 2; return [lo - d, hi + d]; };
+  [x0, x1] = grow(x0, x1, 0.16); [y0, y1] = grow(y0, y1, 0.09);
+  const k = Math.min((W - 2 * SIDE) / (x1 - x0), (H - TOP - BOT) / (y1 - y0));
+  const ox = W / 2 - k * (x0 + x1) / 2, oy = TOP + (H - TOP - BOT) / 2 - k * (y0 + y1) / 2;
+  const P = (s) => [ox + k * s[0], oy + k * s[1]];
   svg.innerHTML = "";
-  const NS = "http://www.w3.org/2000/svg";
+  const bx = pts.map((p) => P(p.s)), half = Math.min(13, Math.max(8, 0.015 * k));
+  const tx0 = Math.min(...bx.map((p) => p[0])) - half - 10, tx1 = Math.max(...bx.map((p) => p[0])) + half + 10;
+  const ty0 = Math.min(...bx.map((p) => p[1])) - half - 10, ty1 = Math.max(...bx.map((p) => p[1])) + half + 10;
+  svg.appendChild(svgEl("rect", { class: "tray", x: tx0, y: ty0, width: tx1 - tx0, height: ty1 - ty0, rx: 9 }));
+  svg.appendChild(svgEl("text", { class: "lbl", x: tx0, y: ty0 - 5 }, "粉盤"));
+  svg.appendChild(svgEl("text", { class: "lbl", x: tx1, y: ty0 - 5, "text-anchor": "end" }, "↑ 遠"));
+  svg.appendChild(svgEl("text", { class: "lbl", x: tx0 - 8, y: (ty0 + ty1) / 2 + 4, "text-anchor": "end" }, "左"));
+  svg.appendChild(svgEl("text", { class: "lbl", x: tx1 + 8, y: (ty0 + ty1) / 2 + 4 }, "右"));
+  const ap = P([0, 0]), r = 11, a = [Math.min(W - 40, Math.max(40, ap[0])), H - 16];
+  svg.appendChild(svgEl("path", { class: "arm", d: `M${a[0] - r},${a[1]} a${r},${r} 0 0 1 ${2 * r},0 z` }));
+  svg.appendChild(svgEl("text", { class: "lbl", x: a[0] + r + 5, y: a[1] }, "手臂"));
   for (const p of pts) {
-    const el = document.createElementNS(NS, "rect");
-    const x = 50 + (p.sx - cx) * k, y = 30 + (p.sy - cy) * k;
-    el.setAttribute("x", x - r); el.setAttribute("y", y - r);
-    el.setAttribute("width", 2 * r); el.setAttribute("height", 2 * r); el.setAttribute("rx", 1.2);
-    el.setAttribute("fill", SWATCH[p.color] || "#999");
-    if (!p.reachable) { el.setAttribute("fill-opacity", ".25"); el.setAttribute("stroke", SWATCH[p.color] || "#999");
-      el.setAttribute("stroke-dasharray", "1.5 1"); el.setAttribute("stroke-width", ".6"); }
-    const t = document.createElementNS(NS, "title");
-    t.textContent = `${scene.names[p.color] || p.color}（${p.xy[0].toFixed(2)}, ${p.xy[1].toFixed(2)} m）${p.reachable ? "" : "，夾不到"}`;
-    el.appendChild(t);
-    svg.appendChild(el);
+    const [cx, cy] = P(p.s), col = SWATCH[p.color] || "#999", tgt = p.block === scene.target;
+    if (tgt) svg.appendChild(svgEl("line", { class: "reach", x1: a[0], y1: a[1] - r, x2: cx, y2: cy + half }));
+    const g = svgEl("g", {});
+    const shape = p.color === "plush"
+      ? svgEl("circle", { cx, cy, r: half * 1.4, fill: col })
+      : svgEl("rect", { x: cx - half, y: cy - half, width: 2 * half, height: 2 * half, rx: 2.5, fill: col });
+    if (!p.reachable) { shape.setAttribute("fill-opacity", ".22"); shape.setAttribute("stroke", col);
+      shape.setAttribute("stroke-dasharray", "3 2"); shape.setAttribute("stroke-width", "1.4"); }
+    if (p.skipped) { shape.setAttribute("stroke", "#f76b15"); shape.setAttribute("stroke-width", "2.4");
+      shape.setAttribute("stroke-dasharray", "3 2"); }
+    g.appendChild(shape);
+    const short = (scene.short || {})[p.color] || "";
+    g.appendChild(svgEl("text", { class: "blk-t", x: cx, y: cy + 3.5, "text-anchor": "middle",
+      fill: !p.reachable ? col : LIGHT.has(p.color) ? "#222" : "#fff" }, p.color === "plush" ? "犬" : short));
+    const dist = Math.hypot(p.xy[0] - pan[0], p.xy[1] - pan[1]);
+    g.appendChild(svgEl("title", {}, `${scene.names[p.color] || p.color}：離手臂 ${(dist * 100).toFixed(0)} cm` +
+      `（x ${(p.xy[0] * 1000).toFixed(0)}、y ${(p.xy[1] * 1000).toFixed(0)} mm）${p.reachable ? "" : "，夾不到"}` +
+      (p.skipped ? "，夾空 2 次先跳過（看一下桌面或繼續後會再試）" : "")));
+    svg.appendChild(g);
+    if (tgt) svg.appendChild(svgEl("circle", { class: "target", cx, cy, r: half * 1.7 }));
   }
+  const pl = Object.entries(scene.placement || {});
+  $("mapplace").innerHTML = pl.length ? "米盤：" + pl.map(([c, n]) => `<b>${c} ${n}</b>`).join("、") : "米盤：空";
   box.hidden = false;
 }
 
@@ -323,6 +473,7 @@ function drawMap(scene) {
 async function submit(text) {
   text = (text || "").trim();
   if (!ready || busy || !text) return;
+  if (text.startsWith("/")) { hint.textContent = "沒有這個工具；按左邊的夾爪按鈕看全部工具"; return; }
   const shown = text === input.value.trim() ? takeBound() : onScreen;   // a chip answers what is on screen now
   if (text === input.value.trim()) { input.value = ""; autosize(); textChanged(); }
   setBusy(true);
@@ -337,6 +488,7 @@ async function submit(text) {
 function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 120) + "px"; }
 input.addEventListener("input", () => { textChanged(); autosize(); sendBtn.disabled = !ready || busy || !input.value.trim(); });
 input.addEventListener("keydown", (e) => {
+  if (!$("tools").hidden && toolKey(e)) return;
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(input.value); }
 });
 sendBtn.onclick = () => submit(input.value);
@@ -348,6 +500,199 @@ async function control(cmd) {
 }
 $("pause").onclick = () => control("pause");
 $("resume").onclick = () => control("resume");
+
+// ---- tools: 「/」 in the input box or the button left of it (like a coding agent's slash commands) ------------
+// run: the program does it at once (no model); insert: an example sentence goes into the box to edit and send.
+let tools = [], shownTools = [], toolIdx = 0, confirming = null;
+const ICON = {   // 24x24 stroke icons, one per tool
+  status: '<path d="M8 4h8v3H8z"/><rect x="5" y="5.5" width="14" height="15" rx="2"/><path d="M8.5 11h7M8.5 14.5h7M8.5 18h4"/>',
+  look: '<path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10.5H4z"/><circle cx="12" cy="13.5" r="3.2"/>',
+  continue: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l5 3.5-5 3.5z" fill="currentColor"/>',
+  pause: '<rect x="6.5" y="5" width="3.5" height="14" rx="1"/><rect x="14" y="5" width="3.5" height="14" rx="1"/>',
+  resume: '<path d="M7 5l11 7-11 7z"/>',
+  scene1: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/><circle cx="12" cy="4" r="1.5" fill="currentColor"/>',
+  scene3a: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M2 12h4"/>',
+  scene3b: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v4"/>',
+  order: '<path d="M12 3.5l7.5 4v9L12 20.5l-7.5-4v-9z"/><path d="M4.5 7.5L12 11.5l7.5-4M12 11.5v9"/>',
+  pick: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  plush: '<path d="M6 10l-1.5-5 4 2.2M18 10l1.5-5-4 2.2"/><circle cx="12" cy="13" r="6.5"/><circle cx="9.7" cy="12.3" r=".9" fill="currentColor"/><circle cx="14.3" cy="12.3" r=".9" fill="currentColor"/><path d="M11 15.5h2"/>',
+  help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5v.7"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>',
+  park: '<path d="M12 3v8"/><path d="M7.2 6.3a7.5 7.5 0 1 0 9.6 0"/>',
+  jog: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1.5M7 14h10"/>',
+  reset: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4v4.5H9"/>',
+};
+function icon(name) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[name] || ICON.help}</svg>`; }
+function addToolRow(name, label) {
+  clearEmpty();
+  const row = document.createElement("div");
+  row.className = "row toolrun";
+  row.innerHTML = `<div class="bubble">${icon(name)}<span></span></div>`;
+  row.querySelector("span").textContent = label;
+  log.insertBefore(row, thinkingEl);
+  scroll(true);
+}
+const toolsBox = $("tools");
+function loadTools() { fetch("/api/tools").then((r) => r.json()).then((r) => { tools = r.tools || []; }).catch(() => {}); }
+function slashQuery() { const v = input.value; return v.startsWith("/") ? v.slice(1).trim().toLowerCase() : null; }
+function openTools(query) {
+  confirming = null; hint.textContent = "";
+  shownTools = tools.filter((t) => !query || t.name.includes(query) || t.label.toLowerCase().includes(query));
+  toolIdx = Math.min(toolIdx, Math.max(0, shownTools.length - 1));
+  toolsBox.innerHTML = '<div class="head">手臂工具　↑↓ 選擇 · Enter 執行 · Esc 關閉</div>';
+  if (!shownTools.length) toolsBox.innerHTML += '<div class="head">沒有符合的工具</div>';
+  shownTools.forEach((t, i) => {
+    const b = document.createElement("button");
+    b.className = "tool" + (i === toolIdx ? " on" : "");
+    b.innerHTML = `<span class="ico${t.confirm ? " warn" : ""}">${icon(t.name)}</span><span class="name"></span><span class="kind"></span><span class="desc"></span>`;
+    b.querySelector(".name").textContent = t.label;
+    b.querySelector(".kind").textContent = t.kind === "run" ? "執行" : t.kind === "say" ? "台詞" : "範例";
+    b.querySelector(".desc").textContent = t.desc || "";
+    b.title = t.kind === "insert" ? `放進輸入框：${t.text}` : t.desc || "";
+    b.onmouseenter = () => { toolIdx = i; mark(); };
+    b.onclick = (e) => { e.stopPropagation(); pickTool(t); };
+    toolsBox.appendChild(b);
+  });
+  toolsBox.hidden = false;
+}
+function mark() { toolsBox.querySelectorAll(".tool").forEach((b, i) => b.classList.toggle("on", i === toolIdx)); }
+function closeTools() { toolsBox.hidden = true; confirming = null; }
+function toolKey(e) {
+  if (confirming) {
+    if (e.key === "Escape") { e.preventDefault(); closeTools(); return true; }
+    if (e.key === "Enter") { e.preventDefault(); runTool(confirming); return true; }
+    return false;
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    toolIdx = (toolIdx + (e.key === "ArrowDown" ? 1 : -1) + shownTools.length) % Math.max(1, shownTools.length);
+    mark(); return true;
+  }
+  if (e.key === "Escape") { e.preventDefault(); closeTools(); return true; }
+  if ((e.key === "Enter" || e.key === "Tab") && !e.isComposing && shownTools[toolIdx]) {
+    e.preventDefault(); pickTool(shownTools[toolIdx]); return true;
+  }
+  return false;
+}
+function pickTool(t) {
+  if (t.kind === "say") { closeTools(); if (input.value.startsWith("/")) { input.value = ""; autosize(); } submit(t.text); return; }
+  if (t.kind === "insert") {
+    closeTools();
+    input.value = t.text; textChanged(); autosize(); input.focus(); input.select();
+    sendBtn.disabled = !ready || busy;
+    hint.textContent = "改成你要的內容後按 Enter 送出";
+    return;
+  }
+  if (t.confirm) {
+    confirming = t;
+    toolsBox.innerHTML = '<div class="confirm"><p></p><button class="btn warn">確定</button><button class="btn">取消</button></div>';
+    toolsBox.querySelector("p").textContent = t.confirm;
+    const [ok, no] = toolsBox.querySelectorAll(".confirm .btn");
+    ok.onclick = () => runTool(t); no.onclick = closeTools;
+    return;
+  }
+  runTool(t);
+}
+async function runTool(t) {
+  closeTools();
+  if (input.value.startsWith("/")) { input.value = ""; textChanged(); autosize(); }
+  if (!ready || (busy && !["pause", "resume"].includes(t.name))) { hint.textContent = "上一句還在處理"; return; }
+  if (!["pause", "resume"].includes(t.name)) setBusy(true);
+  const r = await fetch("/api/tool", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: t.name }) }).then((r) => r.json()).catch(() => ({ ok: false, error: "連不上聊天服務" }));
+  if (!r.ok) { if (!["pause", "resume"].includes(t.name)) setBusy(false); addRow("error", `錯誤：${t.label}沒有執行（${r.error}）`); }
+}
+input.addEventListener("input", () => {
+  const q = slashQuery();
+  if (q === null) { if (!toolsBox.hidden && !confirming) closeTools(); }
+  else if (tools.length) { toolIdx = 0; openTools(q); }
+});
+$("toolbtn").onclick = () => { if (!toolsBox.hidden) { closeTools(); return; } toolIdx = 0; openTools(""); input.focus(); };
+document.addEventListener("click", (e) => {
+  // e.target.isConnected: the clicked menu row may just have been replaced (the confirm box) — that is not "outside"
+  if (!toolsBox.hidden && e.target.isConnected && !toolsBox.contains(e.target) && !$("toolbtn").contains(e.target)) closeTools();
+});
+
+// ---- keyboard operation (tool 鍵盤操作): keys -> /api/jog, one step at a time; 結束 parks the arm ----------
+const JOG = { w: [1, 0, 0, 0], s: [-1, 0, 0, 0], a: [0, 1, 0, 0], d: [0, -1, 0, 0], r: [0, 0, 1, 0], f: [0, 0, -1, 0],
+  q: [0, 0, 0, 1], e: [0, 0, 0, -1] };
+const YAW_DEG_S = 20;
+let jogOn = false, jogTimer = null, jogSeen = false, held = new Set(), keepTimer = null;
+async function jogCall(body) {
+  return fetch("/api/jog", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .then((r) => r.json()).catch(() => ({ ok: false, error: "連不上聊天服務" }));
+}
+function jogShow(st) {
+  if (!st.ok) { if (!/上一步還在動/.test(st.error)) jogMsg(st.error, true); return; }
+  if (st.xyz_mm) {
+    const [x, y, z] = st.xyz_mm;
+    $("jogpos").textContent = `夾爪中心 x ${x}・y ${y}・z ${z} mm・腕 ${st.yaw_deg}°・夾爪${st.grip_open ? "張開" : st.holding ? "夾著東西" : "閉合"}` +
+      (st.moving ? "・移動中" : st.busy ? "・動作中" : "");
+  }
+  if (st.error) jogMsg(st.error, true); else if (st.message) jogMsg(st.message, false);
+  if (st.active) jogSeen = true;
+  if (jogSeen && !st.active && !st.busy) closeJog(st.message || "手臂回到停放位了。");
+}
+function jogMsg(t, err) { const m = $("jogmsg"); m.textContent = t; m.className = "msg" + (err ? " err" : ""); }
+function openJog() {
+  if (jogOn) return;
+  jogOn = true; jogSeen = false; $("jog").hidden = false; input.blur(); jogMsg("走到起姿中…", false);
+  jogTimer = setInterval(async () => jogShow(await jogCall({ op: "state" })), 400);
+}
+function closeJog(text) {
+  releaseAll(); jogOn = false; clearInterval(jogTimer); $("jog").hidden = true; jogMsg("", false);
+  addRow("system", "[系統] " + text);
+}
+// held keys -> one velocity, repeated every 100 ms while held (the server stops 0.35 s after the last repeat)
+function velocity() {
+  const v = [0, 0, 0, 0], sp = Number($("jogspeed").value);
+  for (const k of held) JOG[k].forEach((c, i) => (v[i] += c));
+  return { vx: Math.round(v[0] * sp), vy: Math.round(v[1] * sp), vz: Math.round(v[2] * sp), vyaw: Math.round(v[3] * YAW_DEG_S) };
+}
+function sendHold() {
+  if (!held.size) return;
+  jogCall({ op: "hold", ...velocity() }).then((st) => { if (!st.ok) jogShow(st); });
+}
+function press(k) {
+  if (!jogOn || held.has(k)) return;
+  held.add(k);
+  document.querySelectorAll(`.jog .k[data-k="${k}"]`).forEach((b) => b.classList.add("on"));
+  sendHold();
+  if (!keepTimer) keepTimer = setInterval(sendHold, 100);
+}
+function release(k) {
+  if (!held.has(k)) return;
+  held.delete(k);
+  document.querySelectorAll(`.jog .k[data-k="${k}"]`).forEach((b) => b.classList.remove("on"));
+  if (held.size) sendHold(); else { clearInterval(keepTimer); keepTimer = null; jogCall({ op: "release" }); }
+}
+function releaseAll() { [...held].forEach(release); }
+async function gripKey(k) {
+  if (!jogOn) return;
+  const b = document.querySelector(`.jog .k[data-k="${k}"]`);
+  if (b) { b.classList.add("on"); setTimeout(() => b.classList.remove("on"), 160); }
+  jogShow(await jogCall({ op: "grip", open: k === "o" }));
+}
+document.addEventListener("keydown", (e) => {
+  if (!jogOn || e.target === input || e.target.tagName === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (JOG[k]) { e.preventDefault(); if (!e.repeat) press(k); }
+  else if ((k === "o" || k === "c") && !e.repeat) { e.preventDefault(); gripKey(k); }
+});
+document.addEventListener("keyup", (e) => release(e.key.toLowerCase()));
+window.addEventListener("blur", releaseAll);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); });
+document.querySelectorAll(".jog .k").forEach((b) => {
+  const k = b.dataset.k;
+  if (JOG[k]) {
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(k); });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach((ev) => b.addEventListener(ev, () => release(k)));
+  } else b.onclick = () => gripKey(k);
+});
+$("jogend").onclick = async () => {
+  releaseAll();
+  const st = await jogCall({ op: "end" });
+  if (!st.ok) jogMsg(st.error, true); else jogMsg("回停放位中…", false);
+};
 
 // ---- voice: hold the mic button. Server whisper if enabled, else the browser's recogniser ---------------------
 let serverStt = false, rec = null, chunks = [], recog = null;

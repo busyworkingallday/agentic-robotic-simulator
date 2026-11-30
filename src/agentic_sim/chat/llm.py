@@ -32,6 +32,7 @@ class LLMReply:
     raw: str
     latency_s: float
     model: str
+    usage: dict | None = None        # {prompt_tokens, completion_tokens, tokens_per_s?} when the service reports them
 
 
 def first_json_object(text: str) -> dict:
@@ -113,7 +114,23 @@ class OpenAICompatLLM:
             text = out["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError):
             raise LLMError(f"unexpected response: {str(out)[:300]}") from None
-        return LLMReply(first_json_object(text), text, dt, out.get("model", self.model))
+        u, tm = out.get("usage") or {}, out.get("timings") or {}       # timings: llama.cpp only
+        usage = {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens"),
+                 "tokens_per_s": round(tm["predicted_per_second"], 1) if tm.get("predicted_per_second") else
+                 (round(u["completion_tokens"] / dt, 1) if u.get("completion_tokens") and dt > 0 else None)}
+        return LLMReply(first_json_object(text), text, dt, out.get("model", self.model), usage)
+
+    def context_size(self) -> int | None:
+        """The service's context window in tokens: llama.cpp /props n_ctx, or vLLM's max_model_len; None if unknown."""
+        root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+        for url, get in ((root + "/props", lambda d: d["default_generation_settings"]["n_ctx"]),
+                         (self.base_url + "/models", lambda d: d["data"][0]["max_model_len"])):
+            try:
+                with urllib.request.urlopen(url, timeout=3) as r:
+                    return int(get(json.loads(r.read())))
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError):
+                continue
+        return None
 
 
 class ReplayLLM:

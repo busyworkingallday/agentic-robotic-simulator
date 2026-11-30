@@ -6,16 +6,24 @@ arm runs the routines that work on the hardware (agentic_sim.real_task).
   FAKE=1 tools/lab_day.sh task-server   # simulated table (no hardware): the whole chat flow at the desk
   tools/lab_day.sh chat-web             # model service + chat page (http://127.0.0.1:8765) on --backend real
 
-Per block (S1, the program grasp of tools/finals_reach.py): D455 look at park -> fixed route to the start pose ->
-grasp (hover, lower, close, wait for the gripper, lift; a miss opens and goes home, the executor looks again and
-retries once, RETRY_OUT_MM further from the base when the block is still where it was missed) ->
+Per block (S1, the program grasp of tools/finals_reach.py): D455 look (park the first time, then the start pose) ->
+grasp (hover, lower, close, wait for the gripper, lift; a miss opens and goes back to the start pose, the executor
+looks again and retries once, RETRY_OUT_MM further from the base when the block is still where it was missed) ->
 carry into the next free beige slot P1-P4 at 11 cm, open, rise -> start pose -> park -> D455 look verifies the
-landing. The arm parks after every delivery, so the trays are always seen without the arm in the way and an operator
-can take a block away there (the finals shortage step).
+landing and picks the next block. Every look is taken at park: 11/30 looks from the start pose saw the raised arm as
+a plush (agentic_sim.real_plush) and lost the blocks near it, and a missed block in the beige tray made an occupied
+slot look free (placed slots now stay taken for the task).
 
-Operator console (this terminal): Esc pauses the arm where it is (the menu continues / reverses); the chat page's
-pause button does the same and its resume continues. Ctrl-C at the prompt or the `shutdown` command parks and
-releases torque (after the support is confirmed).
+The plush toy: the program grasp across the dog's head (agentic_sim.real_plush.grasp_plan, configs/real_plush.json
+"grasp"), or its ACT policy with --plush-policy; carried to beige P0. Every grasp is logged as a trial
+(agentic_sim.grasp_trials, --trial-log / --trial-label) for the success map of tools/grasp_map.py.
+
+Operator console (this terminal): Esc or Ctrl-C pauses the arm where it is while it moves (the menu continues /
+reverses); the chat page's pause button does the same and its resume continues. q (while the arm is not moving), the
+chat page's park tool or the `shutdown` command ends the server (q twice within 5 s; the loop never waits on a
+prompt, so the chat keeps working): the motion under way finishes, no new one starts, then
+the arm parks and releases torque (after the support is confirmed). At the finals standby: c, or 「好了，繼續」 in the
+chat.
 """
 
 from __future__ import annotations
@@ -114,6 +122,9 @@ class RealArm:
         self.plush_slot_pose = real_plush.slot(self.cam, self.quads)  # beige P0 (configs/real_plush.json)
         self.plush_slot = tuple(float(v) for v in self.plush_slot_pose[0])
         self.plush_policy, self.plush_grasp_z = None, None
+        self.plush_method = "act" if args.plush_policy else "program"   # the executor's progress label
+        self.plushes, self.last_bgr = [], None                         # last scan's plush detections and image
+        self.release_pct = None                                        # gripper opening that lets go of the held object
         self.driver = Driver(follower, term, run_dir(Path(args.route), "task"), hz=hz, drive_leader=False)
         self.driver.gripper_speed = 150.0
         self.placer = Placer(self.driver, self.model, self.corr, speed=75.0)
@@ -132,23 +143,38 @@ class RealArm:
             follow(self.driver, self.route, ("停放位", "起姿"))
             self.where = "start"
 
-    def home(self, open_gripper=True, phase=None):
+    def rest(self, open_gripper=True, phase=None):
+        """Back to the start pose and stay there (between blocks, as auto collection does since 11/27: the D455 sees
+        both trays from there, so the next look, the landing check and the next pick need no trip to park)."""
         from agentic_sim.real_grasp import lift_and_return
+        from agentic_sim.real_place import OPEN_PCT
+        from agentic_sim.real_route import follow
+        if self.where in ("park", "start"):
+            return
+        if open_gripper:
+            self.placer.set_grip(OPEN_PCT, "張開")
+        back = lift_and_return(self.driver.target, self.channel, self.args.follower_id)
+        if back is not None:
+            follow(self.driver, back, ("目前位置", "起姿"))
+        else:
+            from agentic_sim.real_route import retimed, pose
+            follow(self.driver, retimed([dict(self.driver.target),
+                                         pose(self.channel) | {"gripper": self.driver.target["gripper"]}]),
+                   ("目前位置", "起姿"))
+        self.where = "start"
+
+    def at_start(self) -> bool:
+        return self.where == "start"
+
+    def home(self, open_gripper=True, phase=None):
+        """To park: standby (someone reaches into the trays), the end of an order, keyboard end, shutdown."""
         from agentic_sim.real_place import OPEN_PCT
         from agentic_sim.real_route import follow
         if self.where == "park":
             return
         if open_gripper:
             self.placer.set_grip(OPEN_PCT, "張開")
-        if self.where != "start":
-            back = lift_and_return(self.driver.target, self.channel, self.args.follower_id)
-            if back is not None:
-                follow(self.driver, back, ("目前位置", "起姿"))
-            else:
-                from agentic_sim.real_route import retimed, pose
-                follow(self.driver, retimed([dict(self.driver.target),
-                                             pose(self.channel) | {"gripper": self.driver.target["gripper"]}]),
-                       ("目前位置", "起姿"))
+        self.rest(open_gripper=False)
         self.driver.target = self.driver.target | {"gripper": self.channel["gripper"]}
         follow(self.driver, self.route.reverse(), ("起姿", "停放位"))
         self.where = "park"
@@ -165,6 +191,7 @@ class RealArm:
                     blocks = snapshot(read, self.cam, self.quads, plushes=plushes) + plushes
                     bgr, depth = read()
                     info = scene(bgr, depth, self.cam, self.quads)[3]
+                    self.plushes, self.last_bgr = plushes, bgr
                 finally:
                     stop()
                 break
@@ -175,27 +202,95 @@ class RealArm:
         occluded = bool(info.get("occluded"))
         return blocks, not occluded, "托盤上方有手或手臂" if occluded else ""
 
-    def pick(self, block, phase=None):
+    def pick(self, block, phase=None, trial=None):
+        """One grasp, logged as a trial (agentic_sim.grasp_trials; trial: extras such as the grasp-map cell)."""
+        from agentic_sim import grasp_trials
+        plush = block["color"] == "plush"
+        if not plush:
+            ok, info = self._pick_block(block, phase)
+        elif self.plush_method == "act":
+            ok, info = self._pick_plush_act(block, phase)
+        else:
+            ok, info = self._pick_plush_program(block, phase)
+        info = dict(info or {})
+        version = self.args.trial_label or (info.get("plan", {}).get("version") if plush else "s1") or ""
+        grasp_trials.record({"object": "plush" if plush else "block", "color": block["color"],
+                             "x": round(float(info.get("at", block)["x"]), 4),
+                             "y": round(float(info.get("at", block)["y"]), 4),
+                             "yaw_deg": round(math.degrees(float(block.get("yaw", 0.0))), 1), "success": bool(ok),
+                             "reason": "" if ok else info.get("reason", "missed"),
+                             "gripper_pct": info.get("gripper_pct"), "version": version,
+                             "method": self.plush_method if plush else "program",
+                             "source": (trial or {}).get("source", "task-server"),
+                             **{k: v for k, v in (trial or {}).items() if k != "source"},
+                             **{k: info[k] for k in ("plan", "outward_mm") if k in info}}, self.args.trial_log)
+        info.pop("at", None)
+        return ok, info
+
+    def _pick_block(self, block, phase=None):
         from agentic_sim.real_place import HELD_PCT, OPEN_PCT
-        if block["color"] == "plush":
-            return self._pick_plush(block, phase)
         xy = (float(block["x"]), float(block["y"]))
         out = RETRY_OUT_MM * sum(math.dist(xy, m) < RETRY_NEAR_M for m in self.misses)
         phase and phase("start")
         self._to_start()
         phase and phase("grasp")
+        self.release_pct = OPEN_PCT
         held, err = self.eps.grasp(block, outward_mm=out)
         self.where = "lift"
         if err or held is None or held < HELD_PCT:
             self.misses.append(xy)
             phase and phase("retreat")
             self.placer.set_grip(OPEN_PCT, "張開")
-            self.home(open_gripper=True)
+            self.rest(open_gripper=True)
             return False, {"reason": err or "missed", "gripper_pct": held, "outward_mm": out}
         self.misses = [m for m in self.misses if math.dist(xy, m) >= RETRY_NEAR_M]
         return True, {"gripper_pct": round(float(held), 1), "outward_mm": out}
 
-    def _pick_plush(self, block, phase=None):
+    def _plush_detection(self, block, near_m=0.04):
+        """The last scan's plush detection at the block (head, upright), or the block itself."""
+        near = [p for p in self.plushes if math.hypot(p["x"] - block["x"], p["y"] - block["y"]) <= near_m]
+        return min(near, key=lambda p: math.hypot(p["x"] - block["x"], p["y"] - block["y"])) if near else \
+            {**block, "upright": True}
+
+    def _pick_plush_program(self, block, phase=None):
+        """The plush by the program grasp across the head (agentic_sim.real_plush.grasp_plan; docs/grasp-refine.md).
+        Fallen over: the operator stands it up (c, looked at again) or the pick fails ("fallen")."""
+        from agentic_sim.real_place import OPEN_PCT
+        from agentic_sim.real_plush import grasp_plan
+        det = self._plush_detection(block)
+        while not det.get("upright", True):
+            phase and phase("operator")
+            if self.term.choose("玩偶倒了：扶正（坐姿、放回原處附近）後按 c 重看；s 放棄這次", {"c": "重看", "s": "放棄"}) != "c":
+                return False, {"reason": "fallen", "at": det}
+            self.scan()
+            det = min(self.plushes, key=lambda p: math.hypot(p["x"] - block["x"], p["y"] - block["y"]),
+                      default={**block, "upright": True})
+        plan = grasp_plan(det, self.pan_xy)
+        info = {"plan": {k: (np.round(v, 4).tolist() if isinstance(v, list) else v) for k, v in plan.items()},
+                "at": det}
+        phase and phase("start")
+        self._to_start()
+        phase and phase("grasp")
+        self.release_pct = plan["open_pct"]
+        held, err = self.eps.grasp_plush(plan)
+        self.where = "lift"
+        self.plush_grasp_z = plan["xyz"][2]
+        if err or held is None or held < plan["held_pct"]:
+            phase and phase("retreat")
+            self.placer.set_grip(OPEN_PCT, "張開")
+            self.rest(open_gripper=True)
+            return False, info | {"reason": err or "missed", "gripper_pct": held}
+        return True, info | {"gripper_pct": round(float(held), 1)}
+
+    def put_back(self, phase=None):
+        """Holding at the lift (a grasp-map trial): put it down where it was taken, open, home."""
+        from agentic_sim.real_place import OPEN_PCT
+        phase and phase("put_back")
+        self.eps.put_back(self.release_pct or OPEN_PCT)
+        self.where = "slot"
+        self.home(open_gripper=True)
+
+    def _pick_plush_act(self, block, phase=None):
         """The plush toy by its ACT policy (agentic_sim.real_policy), from the start pose to a stable lift; the
         condition and the marker are made as the converter made them for its demonstrations."""
         from agentic_sim.real_dataset import condition
@@ -227,7 +322,7 @@ class RealArm:
         if not (out["ok"] and out["held"]):
             phase and phase("retreat")
             self.placer.set_grip(OPEN_PCT, "張開")
-            self.home(open_gripper=True)
+            self.rest(open_gripper=True)
             return False, {"reason": "missed" if out["ok"] else f"policy {out['why']}", "policy": out}
         return True, {"gripper_pct": out["gripper_pct"], "policy": out}
 
@@ -252,7 +347,7 @@ class RealArm:
         self.placer.execute_place(plan, f"米盤 P{k + 1}")
         self.where = "slot"
         phase and phase("home")
-        self.home(open_gripper=True)
+        self.rest(open_gripper=True)
         return None
 
     def _place_plush(self, phase=None):
@@ -273,10 +368,76 @@ class RealArm:
         self.placer.execute_place(plan, "米盤 P0")
         self.where = "slot"
         phase and phase("home")
-        self.home(open_gripper=True)
+        self.rest(open_gripper=True)
         return None
 
     # ---- state ----------------------------------------------------------------------------------------
+    # ---- keyboard operation from the chat page (agentic_sim.real_task.jog) -------------------------------
+    def jog_begin(self):
+        """Park -> start pose, then one smooth move onto the keyboard's own IK pose at the same point (the taught start
+        pose differs by ~11 deg in the elbow: the first held tick would jump)."""
+        self._to_start()
+        ee = self.ee()
+        yaw = self.model.radial(ee[:2])
+        p, err = self._jog_pose(ee, yaw)
+        if p is not None:
+            self.placer.move([p], ("起姿", "鍵盤起點"))
+            self.where = "jog"
+        return ee, yaw, self.gripper_open()
+
+    # tilt cap by height: near the table nearly vertical, high up nothing is under the jaws (the start pose needs 38°)
+    JOG_TILT = ((0.05, 15.0), (0.10, 30.0), (9.9, 45.0))
+    JOG_MAX_JOINT_DEG = 3.0     # per streamed tick (90 deg/s at 30 Hz; 80 mm/s needs <= 1.7): more = an IK flip
+
+    def _jog_pose(self, xyz, yaw):
+        """IK for the keyboard: the yaw as given (no square-block wrap, so the wrist turns smoothly), the tilt capped
+        by height, the low fingertip (tilted) kept above the table. (pose, None) or (None, why)."""
+        import math
+        from agentic_sim.real_task.jog import Z_MIN_M
+        xyz = np.asarray(xyz, float)
+        cap = next(t for z, t in self.JOG_TILT if xyz[2] < z)
+        reading, info = self.model.solve_yaw(xyz + self.corr(xyz), yaw, self.driver.target, cap)
+        if reading is None:
+            return None, (f"這個位置手臂到不了（這個高度夾爪最多傾斜 {cap:.0f}°），停住。" +
+                          ("先移到手臂前方再往下。" if xyz[2] < 0.10 else ""))
+        tilt = float(info.get("tilt_deg", 0.0))
+        if xyz[2] < Z_MIN_M + 0.030 * math.sin(math.radians(tilt)):
+            return None, f"夾爪傾斜 {tilt:.0f}°，再低指尖會碰到桌面，停住。"
+        return reading | {"gripper": float(self.driver.target["gripper"])}, None
+
+    def jog_move(self, xyz, yaw):
+        """One keyboard step (tapped key): a smooth move to the next target; None = moved."""
+        p, err = self._jog_pose(xyz, yaw)
+        if err:
+            return err
+        self.placer.move([p], ("目前位置", "鍵盤微調"))
+        self.where = "jog"
+        return None
+
+    def jog_stream(self, xyz, yaw):
+        """One tick of a held key: the next target straight to the servos (the teleop path), checked first."""
+        from agentic_sim.real_route import BODY, Paused
+        d = self.driver
+        if d.stop_requested():
+            d.hold("operator stop")
+            raise Paused("操作者暫停")
+        p, err = self._jog_pose(xyz, yaw)
+        if err:
+            return err
+        jump = max(abs(p[j] - d.target[j]) for j in BODY)
+        if jump > self.JOG_MAX_JOINT_DEG:
+            return f"這一步關節要轉 {jump:.1f}°（上限 {self.JOG_MAX_JOINT_DEG:.0f}°／格），停住；換個方向試試。"
+        d.send(p)
+        self.where = "jog"
+        return None
+
+    def jog_grip(self, open_):
+        from agentic_sim.real_place import CLOSED_PCT, OPEN_PCT
+        return self.placer.set_grip(OPEN_PCT if open_ else CLOSED_PCT, "張開" if open_ else "閉合")
+
+    def jog_end(self):
+        self.home(open_gripper=True)
+
     def at_park(self) -> bool:
         return self.where == "park"
 
@@ -309,32 +470,61 @@ class RealArm:
                          self.support)
 
 
+def moving(session) -> bool:
+    """A skill's arm routine (or a keyboard step) is running in its worker thread (keys belong to it: Esc pauses it)."""
+    if session.jog.busy:
+        return True
+    sk = session.task.ex.skill if session.task is not None else None
+    t = getattr(sk, "_thread", None)
+    return t is not None and t.is_alive()
+
+
 def serve(session, handler, port, log=print, term=None):
     server = SimServer(handler, port=port, backend="real", log=log)
-    log(f"real task server on 127.0.0.1:{server.address[1]}  (chat: --backend real)")
+    log(f"real task server on 127.0.0.1:{server.address[1]}  (chat: --backend real)。手臂沒在動時連按兩次 q 結束。")
     period = 1.0 / HZ
-    told = False
+    told = stopping = False
+    quit_until = 0.0              # q, then q again before this time: end (the loop never blocks on a prompt)
     try:
-        while not server.stop_requested:
+        while True:
             began = time.monotonic()
             server.poll(0.0)
+            if server.stop_requested:       # q / the chat's /park / shutdown: no new motion, the current one ends
+                if not moving(session):
+                    break
+                if not stopping:
+                    log("收到結束：等目前的動作做完再停放（聊天頁暫停中的話先按繼續）。")
+                    stopping = True
+                time.sleep(period)
+                continue
             session.step()
             ex = session.task.ex if session.task is not None else None
             waiting = ex is not None and ex.waiting_operator and ex.skill is None
             if waiting and not told:
-                log("待命：手臂在停放位。操作者處理完（例如取走缺料的方塊）後，在這裡按 c 繼續。")
+                log("待命：手臂在停放位。操作者處理完（例如取走缺料的方塊）後，在這裡按 c，或在聊天說「好了，繼續」。")
                 told = True
-            if waiting and term is not None and term.key(0.0) == "c":
+            told = told and waiting
+            key = term.key(0.0) if term is not None and not moving(session) and not term.page_pause.is_set() else None
+            if key == "c" and waiting:
                 ex.operator_continue()
                 log("繼續：重新觀測粉盤。")
-            told = told and waiting
+            elif key == "q":
+                if time.monotonic() < quit_until:
+                    log("結束伺服器：手臂回停放位，確認支撐後關扭力。")
+                    server.stop_requested = True
+                else:
+                    log("要結束伺服器（手臂回停放位、確認支撐後關扭力），5 秒內再按一次 q。")
+                    quit_until = time.monotonic() + 5.0
+            elif key == "esc":
+                log("手臂沒有在動，Esc／Ctrl-C 只在動作中暫停。要結束伺服器按 q。")
             time.sleep(max(0.0, period - (time.monotonic() - began)))
     finally:
         server.close()
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def parser(description=__doc__) -> argparse.ArgumentParser:
+    """The rig options (also tools/grasp_map.py)."""
+    ap = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fake", default=None, help="simulated table: colours in the pink tray, e.g. blue,blue,red,yellow")
     ap.add_argument("--config", default=str(ROOT / "outputs/single.local.yaml"))
     ap.add_argument("--route", default=str(ROOT / "outputs/routes/right-park-channel-261125.json"))
@@ -346,9 +536,16 @@ def main(argv=None) -> int:
     ap.add_argument("--standby-after", type=int, default=None,
                     help="finals: after this many deliveries wait at park until the operator presses c (e.g. 2)")
     ap.add_argument("--plush-policy", default=None,
-                    help="ACT checkpoint (…/pretrained_model) for the plush toy; without it a plush order fails")
+                    help="ACT checkpoint (…/pretrained_model) for the plush toy; without it the program grasp")
+    ap.add_argument("--trial-label", default=None,
+                    help="version label of the grasp trials (default: s1 for blocks, the plush grasp version)")
+    ap.add_argument("--trial-log", default=str(ROOT / "outputs/grasp_trials.jsonl"))
     ap.add_argument("--events", default=str(ROOT / f"outputs/task/real-{time.strftime('%y%m%d-%H%M%S')}.jsonl"))
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
     port = int(load(ROOT / "configs/sim_server.yaml")["servers"]["real"]["port"])
 
     if args.fake:

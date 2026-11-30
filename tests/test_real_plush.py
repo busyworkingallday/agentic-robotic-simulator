@@ -80,3 +80,21 @@ def test_no_plush_in_the_saved_lab_frames():
     cam = camera_from_pose(ROOT / "outputs/d455/pose_261125.json")
     for f in sorted(glob.glob(str(ROOT / "outputs/d455/*.npz"))):
         assert rp.detect(rp.mount_points(np.load(f)["depth"], cam))[0] == [], f
+
+
+def test_grasp_plan_closes_across_the_head_from_the_base_side():
+    """The program grasp (11/30): fingers radial, the fixed finger just outside the head on the base side, the grasp
+    centre below the detected top; radial / tangential parameters shift it."""
+    plush = {"x": 0.21, "y": 0.13, "z_top": 0.105, "head": [0.22, 0.13], "upright": True}
+    p = dict(rp.grasp_params(), radial_mm=0.0, tangential_mm=0.0)
+    plan = rp.grasp_plan(plush, (0.0, 0.0), p)
+    r = math.atan2(0.13, 0.22)
+    assert abs(plan["yaw"] - r) < 1e-9
+    x, y, z = plan["xyz"]
+    along = (x - 0.22) * math.cos(r) + (y - 0.13) * math.sin(r)
+    fixed_face = along - rp.CENTRE_TO_FIXED_M                       # base side of the grasp centre
+    assert abs(fixed_face + (p["head_radius_mm"] + p["fixed_clear_mm"]) / 1000) < 1e-9
+    assert abs(z - (0.105 - p["below_top_mm"] / 1000)) < 1e-9 and plan["lift_z"] > z and plan["hover_z"] > 0.105
+    moved = rp.grasp_plan(plush, (0.0, 0.0), dict(p, radial_mm=10.0, tangential_mm=-5.0))
+    d = np.subtract(moved["xyz"][:2], plan["xyz"][:2])
+    assert abs(d @ [math.cos(r), math.sin(r)] - 0.010) < 1e-9 and abs(d @ [-math.sin(r), math.cos(r)] + 0.005) < 1e-9

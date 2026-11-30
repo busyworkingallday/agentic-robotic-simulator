@@ -29,8 +29,8 @@ def score(xy, ref: str, frame: dict, pan_xy=(0.0, 0.0), centre=(0.0, 0.0)) -> fl
     """Larger = more like `ref`. Direction refs are measured from `centre` (the candidates' mean), so a corner means
     the corner of where the blocks lie, not of the table."""
     p = np.asarray(xy, float)
-    if ref in ("farthest", "nearest"):
-        d = float(np.linalg.norm(p - np.asarray(pan_xy, float)))
+    if ref in ("farthest", "nearest"):   # along 上 (away from the arm), as the chat page's top-down map shows it
+        d = float((p - np.asarray(pan_xy, float)) @ np.asarray(frame["up"], float))
         return d if ref == "farthest" else -d
     wu, wl = _DIR[ref]
     up, left = np.asarray(frame["up"], float), np.asarray(frame["left"], float)
@@ -50,4 +50,9 @@ def resolve(blocks: list, ref: str, frame: dict | None = None, pan_xy=(0.0, 0.0)
     if len(ranked) == 1:
         return ranked[0], False
     gap = score(ranked[0]["xy"], ref, frame, pan_xy, centre) - score(ranked[1]["xy"], ref, frame, pan_xy, centre)
+    if gap < float(frame["tie_m"]) and ref in ("farthest", "nearest"):   # level on the map: the distance decides
+        dist = [float(np.linalg.norm(np.asarray(b["xy"], float) - np.asarray(pan_xy, float))) for b in ranked[:2]]
+        sign = 1 if ref == "farthest" else -1
+        if abs(dist[0] - dist[1]) >= float(frame["tie_m"]):
+            return (ranked[0] if sign * (dist[0] - dist[1]) > 0 else ranked[1]), False
     return ranked[0], gap < float(frame["tie_m"])

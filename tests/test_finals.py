@@ -154,7 +154,7 @@ def test_finals_question_wording():
     words = Words(load("configs/chat.yaml")["colors"])
     q = {"qkind": "shortage", "id": 1, "options": ["substitute", "wait"], "substitute_candidates": ["yellow"],
          "delivery_sequence": ["blue", "red"], "missing": {"red": 1}}
-    assert words.question(q) == "一藍一紅已放好，還缺一紅。要改成黃的，還是等你補紅？（問題 1）"
+    assert words.question(q) == "一藍一紅已放好，還缺一紅。要換成黃的，還是等你補紅？（問題 1）"
     assert "看不清" in words.event({"kind": "observation_unclear", "reason": "x"})
 
 

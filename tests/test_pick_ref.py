@@ -19,7 +19,7 @@ GRID = [{"block": 0, "xy": [0.30, 0.10]}, {"block": 1, "xy": [0.30, -0.10]},
 @pytest.mark.parametrize("ref,want", [("top_left", 0), ("top_right", 1), ("bottom_left", 2), ("bottom_right", 3),
                                       ("farthest", 0), ("nearest", 3)])
 def test_resolve_corners_and_distance(ref, want):
-    pan = [0.0, -0.10]          # nearest / farthest: from the pan axis
+    pan = [0.0, -0.10]          # nearest / farthest: along 上 (map), level ones by the distance from the pan axis
     best, tie = resolve(GRID, ref, DEFAULT_FRAME, pan)
     assert best["block"] == want and not tie
 
@@ -27,6 +27,8 @@ def test_resolve_corners_and_distance(ref, want):
 def test_resolve_ties_single_and_frame():
     row = [{"block": 0, "xy": [0.20, 0.10]}, {"block": 1, "xy": [0.20, -0.10]}]
     assert resolve(row, "farthest", pan_xy=[0.0, 0.0])[1]                    # same distance: words do not decide
+    seen = [{"block": 0, "xy": [0.239, 0.2076]}, {"block": 1, "xy": [0.2818, 0.1577]}]     # 11/30: 7 mm apart in
+    assert resolve(seen, "farthest", pan_xy=[0.023, 0.021]) == (seen[1], False)          # distance, 43 mm on the map
     assert resolve(row, "leftmost")[0]["block"] == 0
     assert resolve([GRID[3]], "top_left") == (GRID[3], False)                # only one: that one
     assert resolve([], "top_left") == (None, False)

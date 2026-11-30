@@ -11,6 +11,8 @@ colours (dark green, pale yellow, light blue, tan) are block colours. So the plu
 Each plush: centre and yaw of the footprint (the tram's long axis, mod 180 deg), its height, the head position
 (the highest cells: which end the dog sits at). The block detections inside the footprint are dropped
 (`drop_blocks_on`), and its image area is left out of the tray-occlusion check (`image_mask`).
+
+`grasp_plan` turns a detection into the program grasp across the head (parameters in configs/real_plush.json "grasp").
 """
 
 from __future__ import annotations
@@ -193,6 +195,34 @@ def place_heights(grasp_z: float) -> dict:
     bottom RELEASE_M over the tray floor, carried with its bottom CLEAR_M over the table."""
     from agentic_sim.real_place import CARRY_Z
     return {"place_z": grasp_z + TRAY_FLOOR_M + RELEASE_M, "carry_z": max(CARRY_Z, grasp_z + CLEAR_M)}
+
+
+# Grasp centre (agentic_sim.real_kinematics.ArmModel.ee, configs/teleop.yaml ee_offset_in_gripper_link x 6.9 mm) to the
+# fixed finger's inner face (-7.9 mm in the gripper link): the fixed finger is this far on the base side of the centre.
+CENTRE_TO_FIXED_M = 0.0148
+
+
+def grasp_params() -> dict:
+    """The program grasp parameters (configs/real_plush.json "grasp"; version names a refinement round)."""
+    return {k: v for k, v in config()["grasp"].items() if not k.startswith("_")}
+
+
+def grasp_plan(plush, pan_xy, params=None) -> dict:
+    """Program grasp of an upright plush (docs/grasp-refine.md; geometry of tools/sim_plush_grasp.py "head"): from
+    above across the dog's head, opening direction radial from the base, the fixed finger params fixed_clear_mm
+    outside the head on the base side; the moving jaw closes the head onto it. Mount metres; yaw = finger opening
+    direction (ArmModel.hover's block yaw: radial, no wrist turn)."""
+    p = grasp_params() if params is None else params
+    head = np.asarray(plush.get("head") or (plush["x"], plush["y"]), float)
+    r = math.atan2(head[1] - pan_xy[1], head[0] - pan_xy[0])
+    u, t = np.array([math.cos(r), math.sin(r)]), np.array([-math.sin(r), math.cos(r)])
+    shift = (p["head_radius_mm"] + p["fixed_clear_mm"]) / 1000 - CENTRE_TO_FIXED_M
+    xy = head - u * shift + u * p["radial_mm"] / 1000 + t * p["tangential_mm"] / 1000
+    top = float(plush["z_top"])
+    z = top - p["below_top_mm"] / 1000
+    return {"xyz": [float(xy[0]), float(xy[1]), z], "yaw": r, "hover_z": top + p["hover_above_top_mm"] / 1000,
+            "lift_z": z + p["lift_mm"] / 1000, "open_pct": p["open_pct"], "close_pct": p["close_pct"],
+            "held_pct": p["held_pct"], "head": [float(head[0]), float(head[1])], "version": p.get("version", "")}
 
 
 def delivered(plushes, slot_xy, verify_m=None) -> dict | None:

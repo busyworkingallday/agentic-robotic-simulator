@@ -1,6 +1,6 @@
 # 決賽玩偶：柴犬與江之電 305
 
-決賽 demo 用的物件：方塊由程式夾取，玩偶由 ACT 夾取，執行器依物件種類選技能。本文件記錄玩偶規格，以及模擬端和實機端的用法。現場排程與照片原檔不放在 repo。
+決賽 demo 用的物件：方塊和玩偶都由程式夾取（11/30 起，玩偶改用程式夾頭；ACT 保留為選項），執行器依物件種類選技能。程式的參數用成功率地圖和人工示範迭代，見 `docs/grasp-refine.md`。本文件記錄玩偶規格，以及模擬端和實機端的用法。現場排程與照片原檔不放在 repo。
 
 ## 外形與尺寸
 
@@ -38,6 +38,16 @@ MuJoCo 研究在 `tools/sim_plush_grasp.py`。
 
 - 夾爪要張到約 0.7 rad 以上（LeRobot 約 46%），指尖間距才有 68 mm。平常遙操作張開約 36%，間距 56 mm，比頭寬多不到 5 mm。
 - SO-101 夾爪是單邊擺動，開得越大，可動的那一指尖端抬得越高。
+
+實機的程式夾頭（`agentic_sim.real_plush.grasp_plan`）用同一套幾何。`tools/sim_plush_grasp.py --kinds real` 用真值做成的偵測結果跑實機的規劃，6 個朝向都成功，結果和上表的夾頭相同。參數偏移的容許範圍（11/30，剛體頭，朝向 0／60／120°）：
+
+| 抓點偏移 | 結果 |
+|---|---|
+| 徑向 −15 到 +5 mm（+ 是離基座） | 都成功；+10 mm 起固定指壓到頭上，失敗 |
+| 切向 ±7 mm | 都成功；±10 mm 夾到頭的偏側，滑掉 |
+| 抓點在頭頂下 15–35 mm | 都成功 |
+
+所以預設徑向 −5 mm，放在容許範圍中間。實機 D455 量到的頭部位置，切向誤差要在約 7 mm 內。
 
 ## 決賽擺位：粉盤近右角
 
@@ -148,10 +158,17 @@ export MENAGERIE_DIR=<menagerie> MUJOCO_GL=egl
 - **轉檔**：
   - 條件是基座座標 mm 加上 sin/cos(2×朝向)；
   - 指令是 "Put the Shiba plush in the beige tray."（「把柴犬玩偶放進米色盤」）。
-- **ACT 執行**（`agentic_sim.real_policy`）：
+- **程式夾頭**（預設，`configs/real_plush.json` 的 `grasp`）：
+  1. 從最近一次掃描找到玩偶和頭的位置；
+  2. 頭的徑向外側由活動指夾、基座側放固定指，固定指在頭外 4 mm；
+  3. 從頭頂上方 45 mm 直直下到頭頂下 25 mm，閉合，抬 60 mm；
+  4. 夾爪讀數高於 12% 算夾到，否則張開、回停放位，交給執行器重掃、重試。
+  - 玩偶倒了（高度低於 80 mm）：主控台請操作者扶正後按 `c` 重看；按 `s` 就記為失敗（`fallen`）。
+  - 每次夾取都記進成功率地圖的紀錄，版本是 `grasp.version`。
+- **ACT 執行**（給了 `--plush-policy` 才用，`agentic_sim.real_policy`）：
   - 夾起、抬穩後停止；
   - 動作一步跳 6°–15° 時，以每步 6° 帶過去；超過 15°、按 Esc 或超過 20 秒時，手臂原地停住；
   - 夾爪要先張到 42% 以上，之後的閉合才算夾緊。
 - **任務伺服器**：用法見 `docs/real-task.md`。
-  - `PLUSH_POLICY=<…/pretrained_model> tools/lab_day.sh task-server`；
+  - 預設用程式夾頭；`PLUSH_POLICY=<…/pretrained_model> tools/lab_day.sh task-server` 改用 ACT；
   - 假桌面：`FAKE_TABLE=red,red,blue,yellow,plush`。

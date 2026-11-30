@@ -31,7 +31,13 @@ COMMANDS = {
     "shutdown": {},
     # real arm (tools/real_task_server.py): D455 look with no task, the operator done at standby, the simulated table
     "scan": {},
-    "task_continue": {},
+    "task_continue": {"request_id": (str, False)},      # also from the chat (「好了，繼續」)
+    # real arm: keyboard operation from the chat page (agentic_sim.real_task.jog); steps in whole mm / deg
+    "jog_start": {}, "jog_end": {}, "jog_state": {},
+    "jog_move": {"dx": (int, False), "dy": (int, False), "dz": (int, False), "dyaw": (int, False)},
+    "jog_grip": {"open": (bool, True)},
+    "jog_hold": {"vx": (int, False), "vy": (int, False), "vz": (int, False), "vyaw": (int, False)},   # mm/s, deg/s
+    "jog_release": {},
     "fake_scene": {"op": (str, True), "color": (str, True), "xy": (list, False)},
     # task executor (issue #5): orders, answers, state; the executor takes the arm on the first order
     # request_id (optional): a retried request with the same id takes effect once (transport retries)

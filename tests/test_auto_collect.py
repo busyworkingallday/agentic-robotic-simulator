@@ -65,6 +65,37 @@ def test_scripted_grasp_runs_start_to_lift_with_a_perturbed_approach(tmp_path):
     assert min(c["gripper"] for c in sent) <= 8.0 + 1e-6           # and closed
 
 
+def test_plush_grasp_goes_over_the_head_down_lifts_and_puts_back(tmp_path):
+    """The plush program grasp (real_plush.grasp_plan) on the fake follower: down to the plan, close, lift to
+    lift_z; put_back lowers to the grasp pose and opens."""
+    from auto_collect import Episodes
+    from agentic_sim.real_place import Placer, make_corr
+    from agentic_sim.real_plush import grasp_plan
+    from agentic_sim.real_route import Driver
+    from agentic_sim.real_route_fake import CHANNEL, FakeClock, FakeFollower, ScriptedTerminal
+
+    clock = FakeClock()
+    follower = FakeFollower(clock, start=CHANNEL, torque=True)
+    driver = Driver(follower, ScriptedTerminal(clock), tmp_path / "plush", hz=60, clock=clock, wait=clock.sleep,
+                    drive_leader=False)
+    driver.target = dict(CHANNEL)
+    m = model()
+    sent = []
+    driver.on_send = lambda cmd, actual: sent.append(dict(cmd))
+    eps = Episodes(driver, Placer(driver, m, make_corr("0,0,0")), np.random.default_rng(0))
+    plan = grasp_plan({"x": 0.21, "y": 0.13, "z_top": 0.105, "head": [0.21, 0.13]}, tuple(m.pan_origin[:2]))
+    held, err = eps.grasp_plush(plan)
+    assert err is None and held < plan["held_pct"]            # the fake follower closes on nothing
+    lowest = min(sent, key=lambda c: m.ee(c)[2])
+    assert np.linalg.norm(m.ee(lowest) - plan["xyz"]) < 0.004   # went down to the grasp point
+    assert lowest["gripper"] >= plan["open_pct"] - 1e-6        # open on the way down
+    assert abs(m.ee(driver.target)[2] - plan["lift_z"]) < 0.004 and driver.target["gripper"] <= plan["close_pct"] + 1e-6
+    n = len(sent)
+    eps.put_back(plan["open_pct"])
+    assert min(m.ee(c)[2] for c in sent[n:]) < plan["xyz"][2] + 0.004
+    assert driver.target["gripper"] >= plan["open_pct"] - 1e-6 and m.ee(driver.target)[2] > plan["xyz"][2] + 0.02
+
+
 def test_operator_like_grasp_is_one_smooth_motion_off_centre_and_closes_like_the_operator(tmp_path):
     from auto_collect import STYLE_CLOSE_PCT, Episodes, low_z
     from agentic_sim.real_place import Placer, make_corr
@@ -116,3 +147,18 @@ def test_taken_block_finds_the_block_that_left_the_tray():
     after = [b(32.7, 107.4), b(74.9, 131.0, "yellow"), b(52.5, 133.6, "blue", "beige")]
     assert taken_block(before, after, "blue", "pink")["x_mm"] == 101.5
     assert taken_block(before, before, "blue", "pink") is None
+
+
+def test_a_scan_keeps_a_block_one_frame_missed_and_drops_a_one_frame_ghost():
+    """11/30: the task server's scan used only the last frame: red and yellow came and went between looks."""
+    from auto_collect import vote
+
+    def b(color, x, y):
+        return {"color": color, "x": x, "y": y, "z_top": 0.03, "yaw": 0.1, "tray": "pink"}
+    frames = [[b("blue", 0.20, 0.10), b("red", 0.25, 0.15)] for _ in range(5)]
+    frames.append([b("blue", 0.201, 0.10), b("yellow", 0.30, 0.20)])      # last frame: red missed, a yellow ghost
+    out = vote(frames)
+    assert sorted(o["color"] for o in out) == ["blue", "red"]
+    assert next(o for o in out if o["color"] == "red")["frames"] == "5/6"
+    two = vote([[b("blue", 0.20, 0.10), b("blue", 0.25, 0.10)]] * 6)        # two of a colour stay two
+    assert len(two) == 2

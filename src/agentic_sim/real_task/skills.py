@@ -106,7 +106,8 @@ class RealSkill:
 
 class RealObserve(RealSkill):
     """D455 look at the storage tray from park (the arm folded out of the view). Evidence as TaskCamera's Observe,
-    each item with its tracker ID ("block")."""
+    each item with its tracker ID ("block"). 11/30: looks from the start pose (as auto collection before the plush
+    detector) saw the raised arm as a plush and lost blocks near it; the look stays at park."""
     name = "observe"
 
     def run(self):
@@ -132,8 +133,8 @@ class RealObserve(RealSkill):
 
 
 class RealPick(RealSkill):
-    """Park -> start pose -> grasp -> lifted, holding: blocks by the program grasp, the plush toy by its ACT policy
-    (params method "program" / "act", set by the executor). A miss opens, goes back to park and fails ("missed");
+    """Park -> start pose -> grasp -> lifted, holding: blocks by the program grasp, the plush toy by the program grasp
+    across its head or its ACT policy (params method "program" / "act", set by the executor). A miss opens, goes back to park and fails ("missed");
     the executor retries (task.yaml retry.pick_attempts) or skips the block."""
     name = "pick"
 
@@ -161,7 +162,7 @@ class RealPick(RealSkill):
 
 
 class RealPlace(RealSkill):
-    """Holding at the lift: carry into the slot, open, rise, back to park; the D455 at park verifies the landing
+    """Holding at the lift: carry into the slot, open, rise, back to the start pose; the D455 there verifies the landing
     (a block of that colour in the placement tray near the slot). Not cancellable once started."""
     name = "place"
     VERIFY_M = 0.04

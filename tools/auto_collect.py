@@ -146,9 +146,12 @@ def log_failure(session, episode, target, style, held, why, path=None):
 
 
 def snapshot(read, cam, quads, frames=6, plushes=None):
-    """Median D455 detection over a few aligned frames (positions; yaw by the 4-fold circular mean). The plush toy
-    is found first and its parts are not blocks (agentic_sim.real_plush); with a list as plushes, the plushes of
-    the last frame are appended to it (positions: median over the frames)."""
+    """D455 detection over a few aligned frames: a block counts when at least half of the frames show it (the same
+    colour within MATCH_M), at the median position, yaw by the 4-fold circular mean. 11/30: only the last frame's
+    blocks counted, so a block one frame missed (colour just over the tolerance, a depth hole) vanished from the
+    scan and the task server saw red and yellow come and go. The plush toy is found first and its parts are not
+    blocks (agentic_sim.real_plush); with a list as plushes, the plushes of the last frame are appended to it
+    (positions: median over the frames)."""
     from agentic_sim.real_plush import scene
     seen, toys = [], []
     for _ in range(frames + 3):
@@ -166,15 +169,45 @@ def snapshot(read, cam, quads, frames=6, plushes=None):
                 m[k] = float(np.median([q[k] for q in same]))
             m["yaw"] = float(np.angle(np.exp(2j * np.array([q["yaw"] for q in same])).mean()) / 2) % math.pi
             plushes.append(m)
+    return vote(seen)
+
+
+MATCH_M = 0.012
+
+
+def vote(frames: list, match_m: float = MATCH_M) -> list:
+    """Blocks seen in at least half of the frames (one detection per frame and block, same colour within match_m of
+    the group's running median), each at its median position and circular-mean yaw."""
+    groups = []
+    for frame in frames:
+        taken = set()
+        for b in frame:
+            best, gap = None, match_m
+            for gi, g in enumerate(groups):
+                if gi in taken or g[0]["color"] != b["color"]:
+                    continue
+                d = math.hypot(float(np.median([c["x"] for c in g])) - b["x"],
+                               float(np.median([c["y"] for c in g])) - b["y"])
+                if d < gap:
+                    best, gap = gi, d
+            if best is None:
+                groups.append([b])
+                taken.add(len(groups) - 1)
+            else:
+                groups[best].append(b)
+                taken.add(best)
+    need = (len(frames) + 1) // 2
     out = []
-    for b in seen[-1]:
-        same = [min(s, key=lambda c: math.hypot(c["x"] - b["x"], c["y"] - b["y"])) for s in seen if s]
-        same = [c for c in same if c["color"] == b["color"] and math.hypot(c["x"] - b["x"], c["y"] - b["y"]) < 0.01]
-        m = dict(b)
+    for g in groups:
+        if len(g) < need:
+            continue
+        m = dict(g[-1])
         for k in ("x", "y", "z_top"):
-            m[k] = float(np.median([c[k] for c in same]))
-        m["yaw"] = float(np.angle(np.exp(4j * np.array([c["yaw"] for c in same])).mean()) / 4) % (math.pi / 2)
+            m[k] = float(np.median([c[k] for c in g]))
+        m["yaw"] = float(np.angle(np.exp(4j * np.array([c["yaw"] for c in g])).mean()) / 4) % (math.pi / 2)
+        m["frames"] = f"{len(g)}/{len(frames)}"
         out.append(m)
+    out.sort(key=lambda b: (b.get("tray") or "~", -b["x"], -b["y"]))
     return out
 
 
@@ -250,6 +283,7 @@ class Episodes:
                 via.append(p)
         self.placer.move(via + [hover], ("起姿", "方塊上方"))
         self.placer.move([low], ("方塊上方", "夾取高度"))
+        self.put_back_path = (low, hover)
         self.placer.set_grip(CLOSED_PCT, "閉合")
         up = self._pose(c + [0, 0, GRASP_M + LIFT_M], yaw, "hover", CLOSED_PCT)
         if up is None:
@@ -257,6 +291,35 @@ class Episodes:
         self.placer.move([up], ("夾取高度", "抬起"))
         held = self.hold(LIFT_HOLD_S)
         return held, None
+
+    def grasp_plush(self, plan):
+        """Program grasp of the plush (agentic_sim.real_plush.grasp_plan): in from above at plan hover_z, straight
+        down, close, lift to plan lift_z and hold. self.put_back_path keeps (low, hover) for put_back.
+        Returns (gripper reading after the lift, None) or (None / reading, reason)."""
+        c, yaw, grip = np.asarray(plan["xyz"], float), plan["yaw"], plan["open_pct"]
+        hover = self._pose([c[0], c[1], plan["hover_z"]], yaw, "hover", grip)
+        low = self._pose(c, yaw, "grasp", grip)
+        if hover is None or low is None:
+            return None, "IK 無解"
+        above = self._pose([c[0], c[1], max(CARRY_Z, plan["hover_z"] + 0.02)], yaw, "above", grip)
+        self.placer.move(([above] if above is not None else []) + [hover], ("起姿", "玩偶上方"))
+        self.placer.move([low], ("玩偶上方", "夾取高度"))
+        self.put_back_path = (low, hover)
+        self.placer.set_grip(plan["close_pct"], "閉合")
+        up = self._pose([c[0], c[1], plan["lift_z"]], yaw, "hover", plan["close_pct"])
+        if up is None:
+            return float(self.driver.read()["gripper"]), "抬起 IK 無解"
+        self.placer.move([up], ("夾取高度", "抬起"))
+        return self.hold(LIFT_HOLD_S), None
+
+    def put_back(self, open_pct):
+        """Holding at the lift after grasp / grasp_plush: down to where it was taken, open, up to the hover (a
+        grasp-map trial leaves the object where it stood)."""
+        low, hover = self.put_back_path
+        grip = float(self.driver.target["gripper"])
+        self.placer.move([low | {"gripper": grip}], ("抬起", "放回"))
+        self.placer.set_grip(open_pct, "張開")
+        self.placer.move([hover | {"gripper": open_pct}], ("放回", "上方"))
 
     def style(self):
         """Random operator-like grasp parameters (constants STYLE_*), stored in review.json."""

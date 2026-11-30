@@ -33,7 +33,7 @@ import time
 import uuid
 
 from agentic_sim.chat.llm import ServiceError
-from agentic_sim.chat.intent import plan, schema, state_for_prompt, system_prompt
+from agentic_sim.chat.intent import carry_pick_ref, plan, schema, state_for_prompt, system_prompt
 from agentic_sim.chat.zh import Words
 
 
@@ -43,11 +43,14 @@ class ChatAgent:
         self.words = Words(cfg["colors"])
         self.palette = list(cfg["colors"])
         self.max_count = int(cfg.get("max_count", 8))
-        pick = bool(cfg.get("pick_by_position", False))     # order_pick: off = the measured schema and prompt
+        pick = self.pick = bool(cfg.get("pick_by_position", False))   # order_pick: off = the measured schema
         no_return = bool(cfg.get("no_return", False))      # hold / removed answers: off = the measured schema
-        self.schema = schema(self.palette, self.max_count, pick, no_return)
-        self.system = system_prompt(cfg["colors"], self.max_count, pick, no_return)
+        self.free_chat = bool(cfg.get("free_chat", False))  # chat intent + tray counts: off = the measured prompt
+        self.keep_delivered = no_return                     # nothing is taken back: a new order adds to a done one
+        self.schema = schema(self.palette, self.max_count, pick, no_return, self.free_chat)
+        self.system = system_prompt(cfg["colors"], self.max_count, pick, no_return, self.free_chat)
         self.history: list = []
+        self.prev_text = ""        # the user's previous turn (a colour-only follow-up of a position pick)
         self.transcript: list = []
         self.events_seen = 0
         self.session = uuid.uuid4().hex[:8]
@@ -87,7 +90,7 @@ class ChatAgent:
     def _ask_model(self, text: str, st: dict):
         msgs = [{"role": "system", "content": self.system},
                 *self.history[-2 * int(self.cfg.get("history_turns", 6)):],
-                {"role": "user", "content": f"目前狀態：{state_for_prompt(st, self.words)}\n使用者：{text}"}]
+                {"role": "user", "content": f"目前狀態：{state_for_prompt(st, self.words, self.free_chat)}\n使用者：{text}"}]
         return self.llm.complete(msgs, self.schema)
 
     def _send(self, cmd: str, args: dict, request_id: str) -> dict:
@@ -141,14 +144,16 @@ class ChatAgent:
                        else "模型的回覆無法使用，這句沒有送出，請再說一次。"]
                 break
             try:
-                act = plan(rep.data, st, self.words, self.max_count, text)
+                data = carry_pick_ref(rep.data, text, self.prev_text, self.words) if self.pick else rep.data
+                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered)
             except (KeyError, TypeError, ValueError) as e:   # schema-valid but unusable output
                 rec["attempts"].append({"state": self._key(st), "model_output": rep.data, "failure": "format",
                                         "error": f"{type(e).__name__}: {e}"})
                 out = ["模型的回覆無法使用，這句沒有送出，請再說一次。"]
                 break
             a = {"state": self._key(st), "model": rep.model, "latency_s": round(rep.latency_s, 3),
-                 "model_output": rep.data, "action": act.kind, "intent": act.intent, "reply": act.reply}
+                 "model_output": rep.data, "action": act.kind, "intent": act.intent, "reply": act.reply,
+                 "usage": getattr(rep, "usage", None)}
             rec["attempts"].append(a)
             q = st.get("question")
             if act.intent == "answer" and q and shown != q["id"]:     # any answer path, follow-ups included
@@ -213,6 +218,7 @@ class ChatAgent:
             out = [act.text]
             break
         rec["replies"] = out
+        self.prev_text = text
         self.transcript.append(rec)
         if drop_context:      # the answer was for a question that is no longer the one on screen: forget it
             rec["history_dropped"] = len(self.history) // 2

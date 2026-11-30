@@ -23,7 +23,8 @@ from agentic_sim.task.ledger import MODES
 
 # events a client (chat layer) needs; phase events stay on the simulator panel. skill_start: the chat's progress lines
 REPORT_EVENTS = ("skill_start", "pick_target", "pick_rejected", "order", "order_rejected", "question", "question_dropped", "answer", "answer_rejected", "over_delivery", "block_removed", "verified",
-                 "uncertain", "dropped", "block_skipped", "task_done", "skill_done")
+                 "uncertain", "dropped", "block_skipped", "task_done", "skill_done",
+                 "waiting_operator", "operator_continue", "round_time")     # real arm: the finals standby (the chat says how to go on)
 
 
 class TaskCommands:
@@ -88,12 +89,18 @@ class TaskCommands:
         s = self.session
         if s.task is None:   # no order yet: the colours on the table (a chat layer needs them before the first order)
             from agentic_sim.task.runner import default_color_names
-            colors = s.block_color_names or default_color_names(s.scene_cfg, int(s.settings()["blocks"]))
+            colors = s.block_color_names
+            if not colors and s.scene_cfg:    # a simulator scene not loaded with colours; the real arm: none seen
+                colors = default_color_names(s.scene_cfg, int(s.settings()["blocks"]))
             stock = {}
             for c in colors:
                 stock[c] = stock.get(c, 0) + 1
-            return {"active": False, "colors_in_scene": sorted(stock), "storage": stock,
-                    "ledger": {"revision": 0, "target": {}, "delivered": {}, "need": {}, "over": {}}}
+            out = {"active": False, "colors_in_scene": sorted(stock), "storage": stock,
+                   "ledger": {"revision": 0, "target": {}, "delivered": {}, "need": {}, "over": {}}}
+            tracker = getattr(s, "tracker", None)      # real arm: what the D455 saw in the beige tray too
+            if tracker is not None:
+                out["placement"] = tracker.counts("placement")
+            return out
         return {"active": True, **s.task.ex.view(), **s.task.ex.pick_view(), "cancels": s.task.ex.cancels}
 
     def cmd_task_events(self, since=0):

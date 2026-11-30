@@ -89,6 +89,13 @@ class ArmModel:
         """Smallest wrist turn (rad, +-45 deg) from radial fingers that squares the fingers with the block faces."""
         return wrap_quarter(block_yaw_rad - self.radial(xy))
 
+    def solve_yaw(self, xyz, yaw_rad: float, seed_reading, max_tilt_deg: float):
+        """hover() with the gripper's yaw as given (no quarter wrap for square blocks): keyboard wrist turns go on
+        smoothly past +-45 deg instead of flipping 90 deg."""
+        q, ok, info = self.chain.solve_ik_tilt(np.asarray(xyz, float), float(yaw_rad), self.to_shared(seed_reading),
+                                               max_tilt_deg)
+        return (self.to_lerobot(q) if ok else None), info
+
     def hover(self, xyz, block_yaw_rad: float, seed_reading, max_tilt_deg: float = 4.0):
         """Joint reading (LeRobot degrees, arm joints) that puts the grasp centre at xyz with a vertical gripper whose
         fingers are squared with the block; None when out of reach."""

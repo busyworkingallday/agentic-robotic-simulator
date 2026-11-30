@@ -46,7 +46,7 @@ def make(colors, replies):
 
 def test_quick_replies_follow_the_question_options():
     q = {"options": ["substitute", "wait"], "substitute_candidates": ["yellow"]}
-    assert quick_replies(q, W) == ["等補料", "改成黃色"]
+    assert quick_replies(q, W) == ["等補料", "換成黃色"]
     assert quick_replies({"options": ["return", "place_at", "deliver"]}, W) == ["放回去", "照樣送出"]
     assert quick_replies(None, W) == []
 
@@ -156,3 +156,101 @@ def test_block_map_follows_the_task_state():
     n = len(app.log)
     app.pump()
     assert len(app.log) == n          # unchanged: not sent again
+
+
+def test_tool_list_on_the_real_server_runs_without_the_model_and_park_waits_for_the_motion():
+    """11/30: the page's 「/」 tools on tools/real_task_server.py (fake table): status and look without the model, the
+    real-only tools only for --backend real, and /park ends the server only after the motion under way is done."""
+    import socket
+    from real_task_server import moving, serve
+    from agentic_sim.real_task.arm import FakeArm
+    from agentic_sim.real_task.session import RealHandler, RealSession
+    from agentic_sim.server.client import SimClient
+    from test_real_task import FINALS
+
+    assert {t["name"] for t in WebChat(lambda name: None, ReplayLLM([]), CFG).tools} >= {"status", "order", "help"}
+    assert not {"look", "continue", "park"} & {t["name"] for t in WebChat(lambda name: None, ReplayLLM([]), CFG).tools}
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    arm = FakeArm(FINALS, seconds=0.4)
+    session = RealSession(arm, log=lambda *a: None)
+    server = threading.Thread(target=serve, args=(session, RealHandler(session, fake=True), port, lambda *a: None),
+                              daemon=True)
+    server.start()
+    time.sleep(0.2)
+    clients = {}
+
+    def call(name):
+        if name not in clients:
+            clients[name] = SimClient("127.0.0.1", port, name=name)
+            clients[name].connect()
+        return clients[name].call
+
+    app = WebChat(call, ReplayLLM([]), CFG, backend="real")
+    assert {"look", "continue", "park"} <= {t["name"] for t in app.tools}
+    assert app.run_tool("look") == ["D455 剛看到：粉盤 藍色 2、紅色 1、黃色 1，米盤 無。"]
+    assert app.run_tool("status")[0].startswith("目前沒有任務")
+    assert app.run_tool("continue") == ["手臂沒有在待命，不用繼續。"]
+    call("chat-web")("task_order", counts={"yellow": 1}, mode="total")
+    end = time.monotonic() + 5
+    while call("diag")("task_state").get("state") != "done" and time.monotonic() < end:
+        time.sleep(0.02)
+    arm.add("purple", (0.25, 0.20))                         # the operator puts one more block down
+    assert "紫色 1" in app.run_tool("look")[0]           # waits for the executor's look, then says what it saw
+    end = time.monotonic() + 5
+    while "purple" not in call("diag")("task_state")["storage"] and time.monotonic() < end:
+        time.sleep(0.02)
+    assert call("diag")("task_state")["storage"].get("purple") == 1
+    app.agent.history = [{"role": "user", "content": "x"}]
+    reply = app.run_tool("reset")[0]
+    assert "重新開始" in reply and "紫色 1" in reply and app.agent.history == [] and app.reporter.events_seen == 0
+    assert call("diag")("task_state")["active"] is False
+    from chat_web import route
+    assert route("要重下單，你看一下桌面", app.tools) == "reset" and route("看一下桌面", app.tools) == "look"
+    assert route("我要最左邊那顆藍色", app.tools) is None and route("米盤上有什麼？", app.tools) == "look"
+    call("chat-web")("task_order", counts={"red": 1}, mode="total")
+    end = time.monotonic() + 5
+    while not moving(session) and time.monotonic() < end:
+        time.sleep(0.01)
+    assert moving(session)
+    assert app.tool("park") == {"ok": True}
+    wait_idle(app)
+    assert "伺服器收到結束" in texts(app)[-1]
+    time.sleep(0.1)
+    assert server.is_alive()                 # the pick under way is not cut off
+    server.join(5)
+    assert not server.is_alive() and not moving(session)
+    assert app.tool("nope")["ok"] is False
+
+
+def test_server_console_q_ends_and_ctrl_c_while_idle_only_says_how():
+    import socket
+    from real_task_server import ServerTerminal, serve
+    from agentic_sim.real_task.arm import FakeArm
+    from agentic_sim.real_task.session import RealHandler, RealSession
+    from test_real_task import FINALS
+
+    class Raw:
+        def __init__(self):
+            self.keys, self.asked = ["esc", "q", "q"], []
+
+        def key(self, wait=0.0):
+            return self.keys.pop(0) if self.keys else None
+
+        def choose(self, prompt, options):
+            self.asked.append(prompt)
+            return "y"
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    raw, said = Raw(), []
+    session = RealSession(FakeArm(FINALS, seconds=0.01), log=lambda *a: None)
+    t = threading.Thread(target=serve, args=(session, RealHandler(session, fake=True), port, said.append,
+                                            ServerTerminal(raw)), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
+    assert any("只在動作中暫停" in x for x in said) and any("再按一次 q" in x for x in said)
+    assert not raw.asked                       # no blocking prompt: the server kept serving while it waited

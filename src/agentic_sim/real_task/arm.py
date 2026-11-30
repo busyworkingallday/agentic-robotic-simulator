@@ -6,10 +6,10 @@ Arm (duck-typed; agentic_sim.real_task.real_arm.RealArm on the follower):
   pick(block, phase)           -> (held: bool, info): park -> start -> grasp -> lift; a miss ends back at park
   place(xy, phase)             -> error str or None: holding -> slot -> open -> rise -> start -> park
   home(open_gripper=True)      -> to park (gripper opened when the hand is empty)
-  at_park() / ee() / gripper_open() / reachable(xy) / home_xyz / pan_xy / slots / plush_slot
+  at_park() / ee() / gripper_open() / reachable(xy) / home_xyz / pan_xy / slots / plush_slot / plush_method
 The plush toy is a block of colour "plush" in the pink tray (11/28; on the table also counts as storage): pick takes it
-with its ACT policy, place
-puts it at plush_slot (beige P0).
+by plush_method ("program": the grasp across the head, default; "act": its ACT policy), place puts it at plush_slot
+(beige P0).
   pause() / resume()           operator pause from the chat page (the arm holds)
 phase(name) reports progress inside a routine.
 """
@@ -47,6 +47,7 @@ class FakeArm:
         self.misses = list(misses)
         self.slots = [tuple(s) for s in slots]
         self.plush_slot = FAKE_PLUSH_SLOT
+        self.plush_method = "program"
         self.home_xyz = np.array(FAKE_HOME, float)
         self.pan_xy = (0.0, 0.0)
         self.held = None
@@ -89,8 +90,8 @@ class FakeArm:
         self.log.append(where)
 
     def scan(self):
-        if self.where != "park":
-            raise RuntimeError("scan away from park")
+        if self.where not in ("park", "start"):      # the D455 sees both trays from park and the start pose
+            raise RuntimeError("scan away from park / the start pose")
         with self._lock:
             out = [{"color": b["color"], "tray": self._tray(b), "x": b["x"], "y": b["y"], "z_top": EDGE_M,
                     "yaw": b.get("yaw", 0.0)} for b in self.blocks]
@@ -108,7 +109,7 @@ class FakeArm:
             if block["color"] in self.misses:
                 self.misses.remove(block["color"])
             self.gripper = "open"
-            self._move("park", phase, "retreat")
+            self._move("start", phase, "retreat")
             return False, {"reason": "missed"}
         with self._lock:
             self.blocks.remove(near[0])
@@ -124,8 +125,7 @@ class FakeArm:
             self.blocks.append(dict(self.held, x=float(xy[0]) + 0.003, y=float(xy[1]) - 0.002))
         self.held = None
         self.gripper = "open"
-        self._move("start", phase, "retreat")
-        self._move("park", phase, "home")
+        self._move("start", phase, "retreat")        # stays at the start pose between blocks (RealArm.rest)
         return None
 
     def home(self, open_gripper=True, phase=None):
@@ -133,6 +133,37 @@ class FakeArm:
             self.held = None
             self.gripper = "open"
         self._move("park", phase, "home")
+
+    def jog_begin(self):
+        self._move("start", None, "jog")
+        return np.array([0.25, 0.0, 0.10]), 0.0, self.gripper == "open"
+
+    def jog_move(self, xyz, yaw):
+        if math.hypot(xyz[0] - self.pan_xy[0], xyz[1] - self.pan_xy[1]) > REACH_M:
+            return "這個位置手臂到不了（IK 無解，或夾爪要傾斜太多），沒有移動。"
+        time.sleep(self.seconds)
+        self.where = "jog"
+        return None
+
+    def jog_stream(self, xyz, yaw):
+        if math.hypot(xyz[0] - self.pan_xy[0], xyz[1] - self.pan_xy[1]) > REACH_M:
+            return "這個位置手臂到不了，停住。"
+        self.where = "jog"
+        return None
+
+    def jog_grip(self, open_):
+        self.gripper = "open" if open_ else "closed"
+        return 40.0 if open_ else 8.0
+
+    def jog_end(self):
+        self.home()
+
+    def rest(self, open_gripper=True, phase=None):
+        if self.where not in ("park", "start"):
+            self._move("start", phase, "rest")
+
+    def at_start(self) -> bool:
+        return self.where == "start"
 
     def at_park(self) -> bool:
         return self.where == "park"
