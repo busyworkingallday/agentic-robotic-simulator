@@ -5,6 +5,7 @@ import json
 import os
 import sys
 
+import numpy as np
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -997,6 +998,23 @@ def test_take_all_keeps_a_block_that_is_set_down_but_not_verified_yet():
     assert w.placed() == {"red": 1, "blue": 1} and w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 1}
 
 
+def test_take_all_does_not_order_a_block_the_ledger_will_never_count():
+    """A red that already lies in the placement tray without being delivered by this task (left there, put there by
+    hand): counting it made an order that ended in a shortage question for a red the tray already held."""
+    w = FakeWorld(["red", "blue"])
+    slot = w.ex.cfg["placement_slots"][-1]
+    w.blocks[0] = np.array([slot[0], slot[1], w.floor_z(np.array([slot[0], slot[1], 0.0]))])
+    for _ in range(5):
+        w.step()
+    st = {"active": True, **w.ex.view(), **w.ex.pick_view()}
+    assert st["ledger"]["delivered"] == {} and st["placement"] == {"red": 1} and st["skill"] is None
+    a = plan(I("order_total", [("blue", 1)]), st, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"blue": 1}, "mode": "total"}
+    w.ex.order(a.args["counts"], a.args["mode"])
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert w.ex.state == "done" and w.ex.question is None and w.ex.ledger.snapshot()["delivered"] == {"blue": 1}
+
+
 def test_a_change_of_the_whole_order_is_not_the_shortage_answer():
     q = {"id": 1, "kind": "shortage", "options": ["substitute", "wait"], "missing": {"purple": 1},
          "available": {"dark_green": 1}, "delivered": {"purple": 1, "orange": 1}, "text": ""}
@@ -1006,7 +1024,11 @@ def test_a_change_of_the_whole_order_is_not_the_shortage_answer():
     said = I("order_total", [("dark_green", 1)])
     a = plan(said, st, W, 8, "全部改成一顆深綠色")
     assert (a.cmd, a.args) == ("task_order", {"counts": {"dark_green": 1}, "mode": "total"})
-    assert plan(said, st, W, 8, "整張改成一顆深綠色").cmd != "task_answer"
+    a = plan(said, st, W, 8, "整張改成一顆深綠色")          # 「整張」 is the whole order too: no keep question
+    assert (a.cmd, a.args) == ("task_order", {"counts": {"dark_green": 1}, "mode": "total"})
+    plain = dict(ST, ledger=dict(ST["ledger"], target={"red": 3}))        # no question open
+    assert plan(I("order_total", [("blue", 2)]), plain, W, 8, "整張改成兩顆藍色").args == {"counts": {"blue": 2}, "mode": "total"}
+    assert "要保留嗎" in plan(I("order_total", [("blue", 2)]), plain, W, 8, "改成兩顆藍色").text      # still asked
     assert plan(said, st, W, 8, "剩下一顆改成深綠色").cmd == "task_answer"          # what the count rule is for
 
 

@@ -340,7 +340,7 @@ def ambiguity(text: str, intent: dict, st: dict, words, context: str = "") -> st
     # colours the user actually said (not the model's items: it may have filled the others in by guessing)
     named = said_colors(text, words)
     others = [c for c, n in target.items() if n > 0 and c not in named]
-    if CHANGE_TO.search(text) and others and not WHOLE_ORDER.search(text):
+    if CHANGE_TO.search(text) and others and not WHOLE_ORDER.search(text) and not WHOLE_SET.search(text):
         keep = "、".join(words.color(c) for c in others)
         return f"原本的{keep}{KEEP_Q}請說「保留{keep}」或「只要…」。"
     if guessed_colors(text, intent, st, words, context):
@@ -388,14 +388,15 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
-    if tray:       # target = the tray, plus what is in the hand and what is already over there
+    if tray:       # target = the tray, plus what is in the hand, being set down, or delivered (so the need is the tray)
         counts = dict(tray)
         held = (st.get("holding") or {}).get("color")
-        # over there: delivered by the ledger, or lying in the placement tray. A block just set down is in neither
-        # the hand nor the ledger until it is verified; left out, it became an over-delivery and was taken back.
-        done, placed = led.get("delivered") or {}, st.get("placement") or {}
-        there = {c: max(int(done.get(c, 0)), int(placed.get(c, 0))) for c in [*done, *(c for c in placed if c not in done)]}
-        for c, n in [(held, 1)] * bool(held) + [(c, n) for c, n in there.items() if n > 0]:
+        # A block just set down is in neither the hand nor the ledger until it is verified: left out, it became an
+        # over-delivery and was taken back. Only that one: any other block lying in the placement tray is never
+        # entered in the ledger, and an order counting it could not be completed.
+        sk = st.get("skill") or {}
+        landing = sk.get("color") if sk.get("name") == "place" and sk.get("purpose") == "deliver" and not held else None
+        for c, n in [(x, 1) for x in (held, landing) if x] + [(c, n) for c, n in (led.get("delivered") or {}).items() if n > 0]:
             counts[c] = counts.get(c, 0) + n
         over = [c for c, n in counts.items() if n > max_count]
         if over:
