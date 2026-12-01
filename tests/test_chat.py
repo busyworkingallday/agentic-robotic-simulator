@@ -976,3 +976,47 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     # a colour the scene does not have at all keeps its own note
     a = plan(I("order_total", [("purple", 1), ("red", 3)]), st, W, 8, "一紫三紅")
     assert "相機上次沒看到紫色積木" in a.text and "只看到紅色 2 顆，這張單會缺紅色 1 顆" in a.text and "紫色 0" not in a.text
+
+
+
+# ---- Codex cross-exam of b9f9603 (2026-12-01): three cases that went wrong ------------------------------------
+def test_take_all_keeps_a_block_that_is_set_down_but_not_verified_yet():
+    """Between the release and the verification the block is in neither the hand nor the ledger. 「剩下的全部都要」
+    then ordered only the storage tray, and the block just delivered was taken back as an over-delivery."""
+    w = FakeWorld(["red", "blue"])
+    w.ex.order({"red": 1})
+    w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.holding is None
+          and w.ex.skill.phase in ("release", "retreat", "verify"))
+    st = {"active": True, **w.ex.view(), **w.ex.pick_view()}
+    assert st["ledger"]["delivered"] == {} and st["placement"] == {"red": 1} and st["storage"] == {"blue": 1}
+    a = plan(I("order_total", [("blue", 1)]), st, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"blue": 1, "red": 1}, "mode": "total"}
+    w.ex.order(a.args["counts"], a.args["mode"])
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert not [e for e in w.ex.events if e["kind"] == "over_delivery"]
+    assert w.placed() == {"red": 1, "blue": 1} and w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 1}
+
+
+def test_a_change_of_the_whole_order_is_not_the_shortage_answer():
+    q = {"id": 1, "kind": "shortage", "options": ["substitute", "wait"], "missing": {"purple": 1},
+         "available": {"dark_green": 1}, "delivered": {"purple": 1, "orange": 1}, "text": ""}
+    st = dict(ST, state="waiting", question=q, colors_in_scene=["dark_green", "orange", "purple"],
+              ledger={"revision": 1, "target": {"purple": 2, "orange": 1}, "delivered": {"purple": 1, "orange": 1},
+                      "need": {"purple": 1}, "over": {}})
+    said = I("order_total", [("dark_green", 1)])
+    a = plan(said, st, W, 8, "全部改成一顆深綠色")
+    assert (a.cmd, a.args) == ("task_order", {"counts": {"dark_green": 1}, "mode": "total"})
+    assert plan(said, st, W, 8, "整張改成一顆深綠色").cmd != "task_answer"
+    assert plan(said, st, W, 8, "剩下一顆改成深綠色").cmd == "task_answer"          # what the count rule is for
+
+
+def test_keep_answered_with_the_whole_order_is_sent():
+    """「改成兩顆藍色」 → the program asks 「原本的紅色要保留嗎？」 → 「保留」. The model may give the whole order back
+    (red 3, blue 2): red is the colour the question was about, not a guess."""
+    for second, sent in ((I("order_total", [("red", 3), ("blue", 2)]), {"counts": {"red": 3, "blue": 2}, "mode": "total"}),
+                         (I("order_set", [("blue", 2)]), {"counts": {"blue": 2}, "mode": "set"})):
+        srv = StubServer(dict(ST))
+        agent = ChatAgent(srv, ReplayLLM([I("order_total", [("blue", 2)]), second]), CFG)
+        assert "要保留嗎" in agent.handle("改成兩顆藍色")[0] and not srv.sent
+        agent.handle("保留")
+        assert [{k: s[k] for k in ("counts", "mode")} for s in srv.sent] == [sent]

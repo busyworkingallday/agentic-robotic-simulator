@@ -188,6 +188,7 @@ NOT_ALL = re.compile(r"不要|不用|不拿|取消|別|嗎|[?？]")           # 
 COUNT_SAID = re.compile(rf"([{NUM_CHARS}]+)\s*[顆個塊]")
 ANY_COLOR = re.compile(rf"[{COLOR_CHARS}粉黑白灰棕褐金銀咖]")       # any colour word, also one outside the palette
 ASKS_COLOR = re.compile(r"顏色|哪一?種|哪些")
+KEEP_Q = "要保留嗎？"       # the program's question about the order's other colours (ambiguity); see asked_context
 # While the shortage question is open, an order naming one substitute colour is the answer (answers_shortage)
 ADDS = re.compile(r"再|加|多|另外")                              # 「再加一顆黃色」: an order of its own
 REPLACES = re.compile(r"剩下|剩餘|缺的|那[顆個]|[改換]成|換|代替|替代|改用")
@@ -297,21 +298,24 @@ def answers_shortage(text: str, q: dict) -> bool:
     """While the shortage question is open, are these words its answer (substitute) and not an order of their own?
     「用黃的」「換成黃色」: yes. 「再加一顆黃色」: no, an addition. With a count, only when it is the missing count and
     the words say it replaces what is missing: 「剩下一顆改成深綠色」 with one block short (as an order it dropped
-    the delivered colour and the arm took that block back out of the tray); 「我要一顆黃色」「換成兩顆黃色」 stay orders."""
+    the delivered colour and the arm took that block back out of the tray); 「我要一顆黃色」「換成兩顆黃色」 stay orders,
+    and so does a change of the whole order (「全部改成一顆深綠色」)."""
     if ADDS.search(text):
         return False
     if not COUNT_SAID.search(text):
         return True
     missing = sum(int(n) for n in (q.get("missing") or {}).values())
-    return said_count(text) == missing and bool(REPLACES.search(text))
+    return said_count(text) == missing and bool(REPLACES.search(text)) and not WHOLE_SET.search(text)
 
 
 def asked_context(prev: str, text: str, intent: str, reply: str, words) -> str:
     """Kept while the system asks back, for the turn that completes this one (「再來幾顆藍色」→「兩顆」): the user's
-    words so far and, when the model itself asked an either / or between colours (「淺綠色還是深綠色？」→「深的」), its
-    question. A question the program wrote, or one listing more colours (the palette, the tray), names nothing:
-    「全部都要」 after it is still a guess."""
-    own = reply if intent == "clarify" and 0 < len(said_colors(reply, words)) <= 2 else ""
+    words so far and the question itself when it names the colours the answer is about: the model's own either / or
+    (「淺綠色還是深綠色？」→「深的」), or the program's 「原本的紅色要保留嗎？」 (→「保留」, which the model may give back
+    as the whole order, red included). Any other question the program wrote, or one listing more colours (the palette,
+    the tray), names nothing: 「全部都要」 after it is still a guess."""
+    either_or = intent == "clarify" and 0 < len(said_colors(reply, words)) <= 2
+    own = reply if either_or or (intent == "clarify(guard)" and KEEP_Q in reply) else ""
     return "\n".join(x for x in (prev, text, own) if x)
 
 
@@ -338,7 +342,7 @@ def ambiguity(text: str, intent: dict, st: dict, words, context: str = "") -> st
     others = [c for c, n in target.items() if n > 0 and c not in named]
     if CHANGE_TO.search(text) and others and not WHOLE_ORDER.search(text):
         keep = "、".join(words.color(c) for c in others)
-        return f"原本的{keep}要保留嗎？請說「保留{keep}」或「只要…」。"
+        return f"原本的{keep}{KEEP_Q}請說「保留{keep}」或「只要…」。"
     if guessed_colors(text, intent, st, words, context):
         seen = words.counts(st.get("storage"), "")       # what the camera (or the simulator) last saw in the tray
         total = sum((st.get("storage") or {}).values())
@@ -384,10 +388,14 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
-    if tray:       # target = the tray, plus what is in the hand and what was delivered (so the need is the tray)
+    if tray:       # target = the tray, plus what is in the hand and what is already over there
         counts = dict(tray)
         held = (st.get("holding") or {}).get("color")
-        for c, n in [(held, 1)] * bool(held) + [(c, n) for c, n in (led.get("delivered") or {}).items() if n > 0]:
+        # over there: delivered by the ledger, or lying in the placement tray. A block just set down is in neither
+        # the hand nor the ledger until it is verified; left out, it became an over-delivery and was taken back.
+        done, placed = led.get("delivered") or {}, st.get("placement") or {}
+        there = {c: max(int(done.get(c, 0)), int(placed.get(c, 0))) for c in [*done, *(c for c in placed if c not in done)]}
+        for c, n in [(held, 1)] * bool(held) + [(c, n) for c, n in there.items() if n > 0]:
             counts[c] = counts.get(c, 0) + n
         over = [c for c, n in counts.items() if n > max_count]
         if over:
