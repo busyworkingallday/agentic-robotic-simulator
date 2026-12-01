@@ -40,7 +40,8 @@
 #     chat-web     chat page on the real arm (Q4=1: llama.cpp Q4_K_M on this PC; LLM_URL / LLM_MODEL: another service)
 #     d455-restore re-mounted D455: live height / tilt vs the target pose from the table plane, reference edges for
 #                  the in-plane position (--once: report only); then d455-capture / d455-fit
-#     d455-capture finals: torque off, follower moved by hand to ~8 poses -> D455 depth + readings (camera pose)
+#     d455-capture finals: D455 depth + follower readings for the camera pose. --auto (empty table, torque on):
+#                  the arm visits ~14 poses itself along the rig's route (--auto --dry-run: preview only); without it: torque off, poses by hand
 #     corr-fit     sag correction CORR from the reach aim checks (k) taken with the current POSE
 #     d455-fit     fit the D455 pose from the capture (uv / MuJoCo) -> outputs/d455/pose_<date>.json; use POSE=...
 #     joints       read-only live joint readout; Enter + label saves a sample
@@ -75,6 +76,8 @@ SESSION="outputs/$DATE-right"
 REFERENCE="${REFERENCE:-$(cat outputs/current-reference.txt 2>/dev/null || echo outputs/261125-camera/global/rgb.png)}"
 CAMPY="${CAMPY:-$HOME/Lehome/lehome_solution/.venv/bin/python}"  # GUI + ArUco + RealSense, as on 11/24-25
 D455=038122250316
+# follower calibration id from the profile (the finals tools default to the lab arm's my_awesome_follower_arm)
+FOLLOWER_CAL="$(awk '/^ *follower:/{f=1} f && /^ *id:/{print $2; exit}' "$CONFIG" 2>/dev/null || true)"
 
 if [[ -n "${FAKE:-}" ]]; then MOTION=(--fake); else MOTION=(--config "$CONFIG" --allow-motion); fi
 [[ -n "${MANUAL_ALIGN:-}" ]] && MOTION+=(--manual-align)
@@ -106,7 +109,7 @@ case "$step" in
     need "$REFERENCE"
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py zone-image --reference "$REFERENCE" --image-out "$(dirname "$REFERENCE")/overlay-zone.png" \
-        "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} "$@" ;;
+        "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   reference)
     # After moving the trays: new D455 RGB-D reference with markers 40/41/42, compared with the previous one.
     name="${1:-trays-$(date +%H%M)}"; root="outputs/$DATE-camera"; mkdir -p "$root"
@@ -172,14 +175,14 @@ case "$step" in
     need "$ROUTE" "$DROP_BEIGE" "$DROP_PINK" "$TRAYS"
     "$PY" tools/real_route.py grasp "${MOTION[@]}" --route "$ROUTE" --drop "$DROP_BEIGE" --drop "$DROP_PINK" \
       --trays "$TRAYS" --session "outputs/$DATE-plush" --pick manual --object plush \
-      --program-place ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ;;
+      --program-place ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} "$@" ;;
   auto)
     # Scripted park rounds: program grasp recorded start -> lift (mode "script"), program place, automatic reset of
     # the pink tray. ROUNDS (default 5), SEED; session outputs/<date>-auto. Torque on: confirm the start like reach.
     need "$ROUTE" "$TRAYS"
     "$PY" tools/auto_collect.py --config "$CONFIG" --route "$ROUTE" --trays "$TRAYS" --serial "$D455" \
         --session "outputs/$DATE-auto" --rounds "${ROUNDS:-5}" ${SEED:+--seed "$SEED"} ${POSE:+--pose "$POSE"} \
-        ${CORR:+--corr "$CORR"} "$@" ;;
+        ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   wristcam)
     # Fixed white balance and frame rate for the wrist camera: auto white balance turns the white desk cyan when
     # the pink tray fills the view, and dynamic frame rate drops frames in dim light. Lost on replug: run each day.
@@ -237,12 +240,12 @@ PYEOF
     ;;
   d455)
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
-    "$PY" tools/finals_reach.py preview --serial "$D455" "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} "$@" ;;
+    "$PY" tools/finals_reach.py preview --serial "$D455" "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   reach)
     need "$ROUTE"
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py reach --serial "$D455" --route "$ROUTE" --config "$CONFIG" "${TRAY_ARG[@]}" \
-        ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${SPEED:+--speed "$SPEED"} "$@" ;;
+        ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${SPEED:+--speed "$SPEED"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   task-server)
     if [[ -n "${FAKE_TABLE:-}" ]]; then
       "$PY" tools/real_task_server.py --fake "$FAKE_TABLE" ${STANDBY_AFTER:+--standby-after "$STANDBY_AFTER"} "$@"
@@ -250,17 +253,17 @@ PYEOF
       need "$ROUTE" "$TRAYS"
       "$PY" tools/real_task_server.py --config "$CONFIG" --route "$ROUTE" --trays "$TRAYS" --serial "$D455" \
           ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${STANDBY_AFTER:+--standby-after "$STANDBY_AFTER"} \
-          ${PLUSH_POLICY:+--plush-policy "$PLUSH_POLICY"} ${LABEL:+--trial-label "$LABEL"} "$@"
+          ${PLUSH_POLICY:+--plush-policy "$PLUSH_POLICY"} ${LABEL:+--trial-label "$LABEL"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@"
     fi ;;
   grasp-map)
     # docs/grasp-refine.md: measure a program grasp per cell, before / after a refinement round
     obj="${1:-plush}"; shift || true
     if [[ "$obj" == report ]]; then
-      "$PY" tools/grasp_map.py report --object "${1:-plush}" --trays "$TRAYS" ${POSE:+--pose "$POSE"}
+      "$PY" tools/grasp_map.py report --object "${1:-plush}" --trays "$TRAYS" ${POSE:+--pose "$POSE"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"}
     else
       need "$ROUTE" "$TRAYS"
       "$PY" tools/grasp_map.py "$obj" --config "$CONFIG" --route "$ROUTE" --trays "$TRAYS" --serial "$D455" \
-          ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${LABEL:+--trial-label "$LABEL"} "$@"
+          ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${LABEL:+--trial-label "$LABEL"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@"
     fi ;;
   chat-web)
     # Chat page (progress, quick replies, pause / resume, push-to-talk) on --backend real; open http://127.0.0.1:8765
@@ -273,7 +276,9 @@ PYEOF
     "$CAMPY" tools/d455_restore.py --serial "$D455" --target "${TARGET:-${POSE:-outputs/d455/pose_261125.json}}" \
         --reference "$REFERENCE" "$@" ;;
   d455-capture)
-    "$PY" tools/finals_calib.py capture --serial "$D455" --config "$CONFIG" --out "outputs/d455/capture-$DATE-$(date +%H%M)" "$@" ;;
+    # --auto: the program places the arm (park -> route -> each pose, torque on); --auto --dry-run: plan + preview only
+    "$PY" tools/finals_calib.py capture --serial "$D455" --config "$CONFIG" --out "outputs/d455/capture-$DATE-$(date +%H%M)" \
+        --route "$ROUTE" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} "$@" ;;
   corr-fit)
     # Sag correction from the aim checks taken (reach, k) with the current POSE; prints export CORR=...
     "$PY" tools/corr_fit.py ${POSE:+--pose "$POSE"} ${CORR:+--current "$CORR"} "$@" ;;
@@ -288,6 +293,7 @@ PYEOF
     mkdir -p "outputs/$DATE-joints"
     "$PY" - "$CONFIG" "outputs/$DATE-joints/samples.jsonl" <<'PYEOF'
 import json, sys, time
+sys.stdin = open("/dev/tty")  # this script itself arrives on stdin (heredoc); read labels from the terminal
 sys.path.insert(0, "src")
 import numpy as np
 from agentic_sim.config import load
@@ -313,7 +319,8 @@ with open_follower(arm, pair["follower"], managed=True, resume=True) as follower
     if any(follower.torque_states().values()):
         sys.exit("torque is on: support the arm and run tools/lab_day.sh recover first")
     print("torque off. Move the arm by hand. Enter = save with a label, q + Enter = quit.")
-    while True:
+
+    def reading():
         r = follower.read()
         vals = [float(r[n]) for n in names]
         q, _ = lerobot_to_shared(vals)
@@ -321,10 +328,15 @@ with open_follower(arm, pair["follower"], managed=True, resume=True) as follower
         cal = model.ee(r) * 1000
         print("LeRobot " + " ".join(f"{v:7.1f}" for v in vals) + "   EE(map) mm " + " ".join(f"{v:6.0f}" for v in ee)
               + "   EE(calib) mm " + " ".join(f"{v:6.0f}" for v in cal))
+        return vals, ee, cal
+
+    while True:
+        reading()
         label = input("label (Enter = next reading, text = save, q = quit): ").strip()
         if label == "q":
             break
         if label:
+            vals, ee, cal = reading()  # save the pose the arm is in now, not the one shown before it moved
             out.write(json.dumps({"t": time.time(), "label": label, "lerobot": dict(zip(names, vals)),
                                   "ee_map_mm": [round(float(v), 1) for v in ee],
                                   "ee_calib_mm": [round(float(v), 1) for v in cal], "follower_id": pair["follower"]["id"]}, ensure_ascii=False) + "\n")
@@ -344,5 +356,5 @@ PYEOF
     read -r -a notes <<< "${NOTES:-}"
     "$PY" tools/pack_handoff.py --date "$DATE" --include "${items[@]}" --notes "${notes[@]}" ;;
   *)
-    sed -n '2,34p' "$0"; exit 1 ;;
+    sed -n '2,/^set -euo/{/^set -euo/!p}' "$0"; exit 1 ;;
 esac

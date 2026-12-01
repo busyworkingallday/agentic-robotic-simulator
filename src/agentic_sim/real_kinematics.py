@@ -82,6 +82,23 @@ class ArmModel:
         """Grasp centre (between the finger pads) in the mount frame, metres."""
         return self.chain.ee_pose_mount(self.to_shared(reading))[:3, 3].copy()
 
+    # The arm as thick segments (mount frame), for leaving it out of a D455 look taken at the start pose: link origins
+    # shoulder -> upper arm -> lower arm -> wrist -> gripper -> grasp centre, the jaws FINGER_M past it. Radii cover
+    # the motors, the gripper body and the wrist camera with its mount.
+    ARM_RADIUS_M = 0.045
+    FINGER_M = 0.03
+
+    def segments(self, reading) -> list:
+        """[(p0, p1, radius)] in metres, the arm at this joint reading."""
+        q = self.to_shared(reading)
+        M = self.chain.mount_from_base
+        links = self.chain.link_poses_base(q)
+        pts = [(M @ links[j.child])[:3, 3] for j in self.chain.joints]
+        ee = self.chain.ee_pose_mount(q)[:3, 3]
+        tip = ee + (ee - pts[-1]) / (np.linalg.norm(ee - pts[-1]) or 1.0) * self.FINGER_M
+        pts += [ee, tip]
+        return [(a.copy(), b.copy(), self.ARM_RADIUS_M) for a, b in zip(pts, pts[1:])]
+
     def radial(self, xy) -> float:
         return math.atan2(xy[1] - self.pan_origin[1], xy[0] - self.pan_origin[0])
 

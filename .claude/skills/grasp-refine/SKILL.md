@@ -21,6 +21,7 @@ description: One refinement round of a real-arm program grasp skill (plush head 
 ## 步驟
 
 1. **現況**：先讀紀錄，不要重量已經有的版本。
+   - **還沒有任何實機紀錄的技能**（例如玩偶 p0 只在 MuJoCo 驗過）：先做第 3、4 步。在決賽會用的位置示範 3–5 筆，把示範的中位數跟現行參數比。差很多時，先依示範出一版新參數（過 MuJoCo 檢查），再做第 2 步量測。方塊的參數也是這樣來的：11/27 錄了 40 筆示範。
    ```
    tools/lab_day.sh grasp-map report plush      # 或 block
    ```

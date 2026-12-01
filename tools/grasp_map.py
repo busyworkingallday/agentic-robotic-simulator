@@ -103,6 +103,9 @@ def run(args) -> int:
     return 0
 
 
+PLUSH_STATE_ZH = {"sitting": "坐著", "tilted": "斜傾（柴犬頭著地、電車斜立）", "side": "側躺"}
+
+
 def trials(arm, args, term, session):
     obj, size = args.object, args.cell_mm / 1000
     name = "玩偶" if obj == "plush" else "方塊"
@@ -112,15 +115,21 @@ def trials(arm, args, term, session):
         wanted = {tuple(int(v) for v in c.split(",")) for c in args.cells}
         cells = [c for c in cells if c in wanted]
     yaws = YAWS[obj]
-    args.per_cell = args.per_cell or (len(yaws) if obj == "plush" else 2)
-    order = [(c, yaws[(k + r) % len(yaws)]) for r in range(args.per_cell) for k, c in enumerate(cells)]
-    term.say(f"{len(cells)} 格 × {args.per_cell} 次 = {len(order)} 次。格子 {size * 1000:.0f} mm：{cells}")
+    free = obj == "plush" and not args.cells    # the plush: placed by the operator, the program judges it all
+    if free:
+        order = [(None, None)] * (args.count or 12)
+        term.say(f"自由擺放 {len(order)} 次：玩偶隨意放在粉盤橘色弧線內（坐著、斜傾、側躺、朝向都可以），"
+                 "程式自己判斷位置和姿態。紀錄照實際位置歸格。")
+    else:
+        args.per_cell = args.per_cell or (len(yaws) if obj == "plush" else 2)
+        order = [(c, yaws[(k + r) % len(yaws)]) for r in range(args.per_cell) for k, c in enumerate(cells)]
+        term.say(f"{len(cells)} 格 × {args.per_cell} 次 = {len(order)} 次。格子 {size * 1000:.0f} mm：{cells}")
     window = None
     arm.scan()
     done = 0
     for n, (c, yaw) in enumerate(order):
-        x, y = (c[0] + 0.5) * size, (c[1] + 0.5) * size
-        if arm.last_bgr is not None:
+        x, y = ((c[0] + 0.5) * size, (c[1] + 0.5) * size) if c else (None, None)
+        if arm.last_bgr is not None and c:
             img = overlay(arm.last_bgr, arm.cam, cells, c, size)
             OUT.mkdir(parents=True, exist_ok=True)
             import cv2
@@ -133,9 +142,12 @@ def trials(arm, args, term, session):
                     window.show(img, force=True)
                 except Exception:  # noqa: BLE001 - no display: the PNG is enough
                     window = False
-        how = "車身朝向約 {}°（0° = 朝正前方）、坐正".format(yaw) if yaw is not None else "朝向隨意"
-        term.say(f"[{n + 1}/{len(order)}] {name}放到格 {c[0]},{c[1]}（x {x * 1000:.0f} mm、y {y * 1000:.0f} mm，"
-                 f"畫面黃框），{how}。")
+        if free:
+            term.say(f"[{n + 1}/{len(order)}] 玩偶隨意擺在粉盤橘色弧線內，手離開。")
+        else:
+            how = "車身朝向約 {}°（0° = 朝正前方）".format(yaw) if yaw is not None else "朝向隨意"
+            term.say(f"[{n + 1}/{len(order)}] {name}放到格 {c[0]},{c[1]}（x {x * 1000:.0f} mm、y {y * 1000:.0f} mm，"
+                     f"畫面黃框），{how}。")
         key = term.choose("g 抓取／s 跳過這次／q 結束", {"g": "抓取", "s": "跳過", "q": "結束"})
         if key == "q":
             break
@@ -147,12 +159,25 @@ def trials(arm, args, term, session):
         if not cands:
             term.say(f"D455 沒看到{name}，這次不算。")
             continue
-        target = min(cands, key=lambda b: math.hypot(b["x"] - x, b["y"] - y))
-        off = math.hypot(target["x"] - x, target["y"] - y) * 1000
-        if off > size * 1000:
-            term.say(f"看到的{name}離格子中心 {off:.0f} mm：照實際位置記錄。")
+        if free:
+            target = max(cands, key=lambda b: b.get("tray") == "pink")
+            c = (int(target["x"] // size), int(target["y"] // size))   # the cell where it really stands
+        else:
+            target = min(cands, key=lambda b: math.hypot(b["x"] - x, b["y"] - y))
+            off = math.hypot(target["x"] - x, target["y"] - y) * 1000
+            if off > size * 1000:
+                term.say(f"看到的{name}離格子中心 {off:.0f} mm：照實際位置記錄。")
+        seen = None
+        if obj == "plush":    # what the D455 recognised and how the program will take it
+            from agentic_sim.real_plush import grasp_plan
+            det = arm._plush_detection(target)
+            seen = det.get("state")
+            plan = grasp_plan(det, arm.pan_xy)
+            part = {"dog": "柴犬", "tram": "電車"}.get(plan.get("part"), "")
+            term.say(f"D455 看到：{PLUSH_STATE_ZH.get(seen, seen)}，高 {det.get('height_mm')} mm，"
+                     f"x {target['x'] * 1000:.0f} y {target['y'] * 1000:.0f} mm" + (f"；夾{part}" if part else ""))
         ok, info = arm.pick(target, trial={"source": "grasp-map", "cell": list(c), "session": session,
-                                           "asked_yaw_deg": yaw})
+                                           "asked_yaw_deg": yaw, **({"seen_state": seen} if obj == "plush" else {})})
         done += 1
         term.say(f"→ {'成功' if ok else '失敗：' + str(info.get('reason'))}（夾爪 {info.get('gripper_pct')}）")
         if ok:
@@ -228,6 +253,53 @@ def import_auto(a) -> int:
     return 0
 
 
+def _demo_state(ep: Path, d: dict, cam) -> str | None:
+    """The plush's resting state in a recorded demonstration (agentic_sim.real_plush.rest_state) from its opening
+    colour frame and the recorded detection, for sessions recorded before the state was stored."""
+    import cv2
+    from agentic_sim.real_plush import rest_state
+    frames = sorted(f for f in (ep / "global").glob("[0-9]*.png") if "_depth" not in f.name)
+    if not frames or cam is None or "head_mm" not in d:
+        return None
+    return rest_state([v / 1000 for v in d["head_mm"]], d["height_mm"] / 1000, d["height_mm"], cv2.imread(str(frames[0])),
+                      cam)
+
+
+def carry_marks(rows, model, arm="right", band_m=0.015, still_mm=2.0, still_frames=8):
+    """close / lift of the grasp that carried the object, from the readbacks alone (no camera checks). The carry is the
+    last time before the release (the gripper opening back to within 8 % of its widest) that the grasp centre came up to the
+    carrying height (within band_m of the highest point after the first closure); the lift is the first still moment
+    there, the close the start of the closure before it. 12/01 plush demonstrations: operators closed, missed or lifted
+    and set down, opened and closed again (the first closure is not the grasp), and a dropped D455 frame failed the
+    episode review (no marks at all)."""
+    rb = [r["arms"][arm]["readback"] for r in rows]
+    g = np.array([float(j["gripper"]) for j in rb])
+    z = np.array([float(model.ee(j)[2]) for j in rb])
+    closed = np.nonzero(g < np.maximum.accumulate(g) - 5.0)[0]     # 5 % below the opening so far
+    if not len(closed):
+        return None
+    first = int(closed[0])
+    opened = float(g.max()) - 8.0                                      # the release: back near the widest opening
+    rel = [i for i in range(first + 1, len(g)) if g[i - 1] < opened <= g[i]]
+    end = rel[-1] if rel else len(g)
+    if end - first < still_frames:
+        return None
+    bottom = first + int(np.argmin(z[first:end]))                       # the grasp (or a set-down) at its lowest
+    top = float(z[bottom:end].max())                                   # carrying height after it, not the start pose
+    entries = [i for i in range(bottom + 1, end) if z[i - 1] < top - band_m <= z[i]]
+    if not entries:
+        return None
+    up = entries[-1]
+    lift = next((i for i in range(up, end - still_frames) if np.ptp(z[i:i + still_frames]) * 1000 < still_mm), up)
+    held = float(np.median(g[up:lift + 1]))
+    k = up
+    while k > first and g[k - 1] <= held + 2.0:   # back through the held stretch
+        k -= 1
+    while k > 0 and g[k - 1] > g[k] + 0.1:        # ... and the closing ramp, to where the gripper began closing
+        k -= 1
+    return {"close": k, "lift": lift, "held_pct": round(held, 1)}
+
+
 def demo_offsets(ep: Path, model, corr, cam, pan_xy, arm="right") -> dict | None:
     """Where one demonstration closed, in the program's parameters (see the module doc), or None."""
     from agentic_sim.real_place import EDGE_M
@@ -235,9 +307,19 @@ def demo_offsets(ep: Path, model, corr, cam, pan_xy, arm="right") -> dict | None
     review = json.loads((ep / "review.json").read_text(encoding="utf-8"))
     frames = review.get("frames") or {}
     d = ((review.get("target") or {}).get("d455")) or {}
-    if "close" not in frames or not d:
+    if not d:
         return None
+    from agentic_sim.real_plush import BASE_CLEAR_M
+    at = d.get("head_mm") or (d.get("x_mm", 1e3), d.get("y_mm", 1e3))
+    if math.hypot(*at) / 1000 < BASE_CLEAR_M:
+        return None                               # the recording took the folded arm for the target (12/01)
     rows = [json.loads(line) for line in (ep / "control.jsonl").read_text().splitlines() if line.strip()]
+    plush_d = d.get("object") == "plush" or d.get("color") == "plush"
+    cm = carry_marks(rows, model, arm) if plush_d or "close" not in frames else None
+    if cm is not None:                            # the grasp that carried it, from the readbacks (see carry_marks)
+        frames = {"close": {"frame": cm["close"]}, "lift": {"frame": cm["lift"]}}
+    elif "close" not in frames:
+        return None
     k = min(frames["close"]["frame"], len(rows) - 1)
     cmd = rows[k]["arms"][arm]["command"]
     p = model.ee(cmd)
@@ -253,7 +335,7 @@ def demo_offsets(ep: Path, model, corr, cam, pan_xy, arm="right") -> dict | None
     u, t = np.array([math.cos(r), math.sin(r)]), np.array([-math.sin(r), math.cos(r)])
     dxy = p[:2] - ref
     opened = max(float(rows[i]["arms"][arm]["command"]["gripper"]) for i in range(0, k + 1))
-    lift = (frames.get("lift") or {}).get("frame")
+    lift = (frames.get("lift") or {}).get("frame")   # (carry_marks: the still moment at the carrying height)
     held = rows[min(lift, len(rows) - 1)]["arms"][arm].get("readback", {}).get("gripper") if lift is not None else None
     out = {"episode": ep.name, "object": "plush" if plush else "block", "x_mm": round(float(ref[0]) * 1000, 1),
            "y_mm": round(float(ref[1]) * 1000, 1), "yaw_deg": d.get("yaw_deg"), "open_pct": round(opened, 1),
@@ -261,8 +343,25 @@ def demo_offsets(ep: Path, model, corr, cam, pan_xy, arm="right") -> dict | None
     if plush:
         g = grasp_params()
         shift = (g["head_radius_mm"] + g["fixed_clear_mm"]) - CENTRE_TO_FIXED_M * 1000
-        out |= {"radial_mm": round(float(dxy @ u) * 1000 + shift, 1), "tangential_mm": round(float(dxy @ t) * 1000, 1),
-                "below_top_mm": round(float(d["height_mm"]) - float(p[2]) * 1000, 1), "upright": d.get("upright")}
+        # the fingers' opening direction at the close (gripper x axis on the table) against the base radial and the
+        # footprint's long axis; and the grasp point from the footprint centre (the tram body, for a plush on its side)
+        q = model.to_shared(cmd)
+        gx = model.chain.gripper_pose_mount(q)[:3, 0]
+        open_dir = math.atan2(gx[1], gx[0])
+        fold = lambda a: (math.degrees(a) + 90.0) % 180.0 - 90.0           # a direction (mod 180) in [-90, 90)
+        centre = np.array([d["x_mm"], d["y_mm"]], float) / 1000
+        dc = p[:2] - centre
+        state = d.get("state") or _demo_state(ep, d, cam)
+        out |= {"state": state,
+                "radial_mm": round(float(dxy @ u) * 1000 + shift, 1), "tangential_mm": round(float(dxy @ t) * 1000, 1),
+                "below_top_mm": round(float(d["height_mm"]) - float(p[2]) * 1000, 1), "upright": d.get("upright"),
+                "grasp_z_mm": round(float(p[2]) * 1000, 1), "grasp_xy_mm": [round(float(v) * 1000, 1) for v in p[:2]],
+                "from_centre_radial_mm": round(float(dc @ u) * 1000, 1),
+                "from_centre_tangential_mm": round(float(dc @ t) * 1000, 1),
+                "open_vs_radial_deg": round(fold(open_dir - r), 1),
+                "open_vs_long_axis_deg": round(fold(open_dir - math.radians(float(d.get("yaw_deg") or 0.0))), 1),
+                "footprint_mm": d.get("size_mm"), "height_mm": d.get("height_mm"),
+                "held_pct": out["held_pct"] if out["held_pct"] is not None else None}
     else:
         out |= {"radial_mm": round(float(dxy @ u) * 1000, 1), "tangential_mm": round(float(dxy @ t) * 1000, 1),
                 "z_mm": round(float(p[2]) * 1000, 1)}
@@ -280,16 +379,25 @@ def demos(a) -> int:
     if not rows:
         print(f"no demonstrations with a close mark in {a.session}")
         return 1
-    keys = [k for k in ("radial_mm", "tangential_mm", "below_top_mm", "z_mm", "open_pct", "held_pct") if k in rows[0]]
+    keys = [k for k in ("radial_mm", "tangential_mm", "below_top_mm", "z_mm", "grasp_z_mm", "from_centre_radial_mm",
+                        "from_centre_tangential_mm", "open_vs_radial_deg", "open_vs_long_axis_deg", "open_pct", "held_pct")
+            if k in rows[0]]
     print("episode   x_mm   y_mm  " + "  ".join(keys))
     for r in rows:
         print(f"{r['episode']:7s} {r['x_mm']:6.0f} {r['y_mm']:6.0f}  " + "  ".join(f"{r[k]}" for k in keys))
     med = {k: round(float(np.median([r[k] for r in rows if r[k] is not None])), 1)
            for k in keys if any(r[k] is not None for r in rows)}
     print(f"median of {len(rows)}: {med}")
+    by_state = {}
+    for state in sorted({r.get("state") for r in rows} - {None}):   # the plush: one grasp per resting state
+        sub = [r for r in rows if r.get("state") == state]
+        by_state[state] = {"n": len(sub)} | {k: round(float(np.median([r[k] for r in sub if r[k] is not None])), 1)
+                                             for k in keys if any(r[k] is not None for r in sub)}
+        print(f"{state} ({len(sub)}): {by_state[state]}")
     out = OUT / f"demos-{Path(a.session).name}.json"
     OUT.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"session": Path(a.session).name, "median": med, "episodes": rows}, ensure_ascii=False,
+    out.write_text(json.dumps({"session": Path(a.session).name, "median": med, "by_state": by_state, "episodes": rows},
+                              ensure_ascii=False,
                               indent=1), encoding="utf-8")
     print(out)
     return 0
@@ -323,6 +431,7 @@ def main(argv=None) -> int:
     ap = parser(__doc__)
     ap.add_argument("object", choices=("block", "plush"))
     ap.add_argument("--per-cell", type=int, help="trials per cell (default: the plush 3, one per heading; a block 2)")
+    ap.add_argument("--count", type=int, help="the plush without --cells: free placements (default 12)")
     ap.add_argument("--cell-mm", type=float, default=T.CELL_M * 1000)
     ap.add_argument("--cells", nargs="+", help="only these cells, e.g. 5,3 6,3")
     return run(ap.parse_args(argv))

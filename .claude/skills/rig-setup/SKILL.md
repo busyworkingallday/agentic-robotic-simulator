@@ -1,11 +1,13 @@
 ---
 name: rig-setup
-description: Set up or restore the real SO-101 rig after the D455, the trays or the table changed (practice room, finals venue, a bumped tripod) — rough camera restore, camera pose fit from the arm, a new tray reference and corners, the sag correction CORR from aim checks, and a short finals drill that proves the grasps. Use when the user moves the camera or trays, arrives at a new site, sees program grasps miss in one direction, or mentions d455-restore, d455-capture, d455-fit, overlay, trays, corr-fit, CORR, 相機調整, 擺放, 抓取補償, 練習場地, 場地還原.
+description: Set up or restore the real SO-101 rig after the D455, the trays, the table or the arm changed (practice room, finals venue, a bumped tripod, another SO-101) — arm and device check, camera levelling, camera pose fit from the arm, a new tray reference and corners, the sag correction CORR from a few aim checks, and a short finals drill that proves the grasps. Use when the user moves the camera or trays, arrives at a new site, swaps the arm, sees program grasps miss in one direction, or mentions d455-restore, d455-capture, d455-fit, overlay, trays, corr-fit, CORR, D455_WB, 相機調整, 擺放, 抓取補償, 練習場地, 場地還原, 換手臂.
 ---
 
-# 實機場地設定（相機、托盤、夾取補償）
+# 實機場地設定（手臂、相機、托盤、夾取補償）
 
 每一步做完、檢查通過，才做下一步。Agent 讀輸出、判斷能不能進下一步；操作者動手和開扭力。指令都在 repo 根目錄執行，全部用 `tools/lab_day.sh`。
+
+目標：換了桌面、換了 SO-101 手臂、相機重裝，都用同一套流程，只靠手臂自己拍的深度和幾次對準就調好。12/01 在練習場地用比賽手臂做過，夾取 16/16。
 
 ## 規則
 
@@ -16,38 +18,50 @@ description: Set up or restore the real SO-101 rig after the D455, the trays or 
 - **不要回頭對舊的參考影像擺盤子**：相機只要動過，就不要用 `overlay` 對舊參考影像擺盤子。在新畫面裡對齊舊影像，盤子實際會偏掉。11/30 的例子：相機移了 6.8°、5.6 cm，對齊後盤子會偏約 5 cm。這時盤子擺在實體位置，重拍參考影像、重框盤子。
 - **日期**：每一步的輸出照日期分開。
   - 新的一套用新的 `RIG_DATE`，輸出寫到新日期的資料夾，舊的保留。
-  - 路線（`route`）跟手臂和停放支撐，相機或托盤動了不用重教；task-server 用路線的日期，再用 `--trays` 指到新的托盤框。
-- **環境變數**：開新終端先 `unset LAB_DATE`，避免輸出被寫到別的日期。`POSE`、`CORR` 要 export，後面每一步都會讀。
+  - 路線（`route`）跟手臂和停放支撐，相機或托盤動了不用重教；換手臂或停放位就要重教。task-server 用路線的日期，再用 `--trays` 指到新的托盤框。
+- **環境變數**：開新終端先 `unset LAB_DATE`，避免輸出被寫到別的日期。`POSE`、`CORR`、`D455_WB` 要 export，後面每一步都會讀。
+- **相機有沒有動**：看畫面，不要看深度。D455 的深度會隨時間、溫度漂移約 ±3%（12/01：相機完全沒動，桌面卻讀出 −17 mm、+21 mm；ArUco 標記像素差 0 px）。程式每張影像都用桌面把深度校正回來（`real_d455.table_scale`），所以漂移不影響辨識和夾取。要判斷相機有沒有被碰到，比對標記在畫面上的像素位置，差超過 2 px 才算移動，這時回第 1 步。`d455-restore` 的高度差會被深度漂移影響，只用來調傾角；調高度前先讓 D455 串流 1–2 分鐘暖機。
 
 ## 步驟
 
 | # | 誰 | 指令 | 通過條件 |
 |---|---|---|---|
-| 1 | 操作者 | `d455-restore`（盤子先拿開，手臂在停放位） | 高度差 3 mm 內，兩個傾角 ±0.5° 內，紫色邊緣大致貼著手臂基座和手臂。**不用全綠**：只要讓第 2 步收斂（幾公分、幾度以內） |
-| 2 | 操作者擺手臂（扭力關），Agent 看結果 | `d455-capture`（約 8 個姿勢：兩個盤子的近端和遠端、高和低，按 Enter 時手離開畫面），然後 `d455-fit` | 殘差中位數 ≤ 10 mm（11/25 是 6.9 mm）。過大就重拍殘差最大的姿勢。輸出的位姿用 `export POSE=...` |
+| 0 | Agent 讀，操作者確認 | 換手臂或換電腦時：`check`、`joints`（停放位讀一次） | 設定檔的 follower id 就是這隻手臂的校正檔（`lab_day.sh` 會把它傳給決賽工具）；校正檔在 lerobot 版本讀的資料夾（0.4.4 是 `robots/so_follower/`）；停放位 wrist_roll 接近 0°（12/01 比賽手臂原本是 -91°）；路線的 `SUPPORT` 寫的是真正的支撐 |
+| 1 | 操作者 | `d455-restore`（盤子先拿開，手臂在停放位） | 高度差 3 mm 內，兩個傾角 ±0.5° 內。**只調高度和傾角**：手臂相對桌面的位置換了場地就不同，水平位置和轉向交給第 2 步（12/01 還原後還差 5°、4 cm，第 2 步自己找到） |
+| 2 | 操作者確認空桌、開扭力，手臂自己拍，Agent 看結果 | 先教好路線（`route`）。桌面淨空（方塊拿開）。`d455-capture --auto --dry-run` 看預覽 `plan-*/plan.png`，點都落在兩個盤子區域；再 `d455-capture --auto`：停放位拍一張，手臂沿路線到起姿，自己走約 14 個點，每個停住才拍，最後回停放位解扭力（約 1 分鐘）。然後 `d455-fit`（試 15 個起點，約 7 分鐘） | 姿勢大多拍到（少於 8 個不會拍）；殘差中位數 ≤ 9 mm（12/01 比賽手臂 8.2–8.6 mm）；看輸出的「camera moved」：相機重裝或換場地，移了幾度、幾公分是正常的。輸出的位姿用 `export POSE=...`。**殘差小不代表位姿對**，第 5 步的對準點才是驗收 |
 | 3 | 操作者擺盤子（空盤、手離開） | `RIG_DATE=<新日期> locate`，拿它的 `rgb.png` 當 `REFERENCE` 跑 `trays` 和 `zone-image` | `<新日期>-trays/annotated.png` 兩個框貼著盤緣外側；`overlay-zone.png` 米盤 P1–P4 都在橘色弧線內（不在就把米盤往手臂挪，重拍） |
-| 4 | 操作者擺方塊 | `RIG_DATE=<新日期> d455` | 每顆都認得、顏色對；離盤壁至少 1 cm（靠在斜壁上的方塊頂面傾斜，會被當雜訊）；尺量一顆，差 ≤ 5 mm |
-| 5 | 操作者用鍵盤對準，Agent 擬合 | `RIG_DATE=<路線日期> reach --trays outputs/<新日期>-trays/trays.json`：選方塊 → `g` → 用 `w/s a/d` 微調到夾爪正對方塊中心 → 想校高度就 `l` 再用 `r/f` → `k`。4–8 顆，分散在兩個盤子的近端、遠端、左、右。`q` 回停放位。然後 `corr-fit` | 「left with the new CORR」多數 ≤ 5 mm。改成 `export CORR=...`。少於 4 筆或兩個盤子結果差很多就補點 |
-| 6 | 操作者開 task-server，Agent 跑演練 | `RIG_DATE=<路線日期> LABEL=<版本> task-server --trays outputs/<新日期>-trays/trays.json`，再 `uv run tools/finals_drill.py --rounds 3` | 夾取 ≥ 9 成；夾空沒有集中在同一方向。集中的話回第 5 步，在那一區多對幾顆 |
+| 4 | 操作者擺方塊 | `RIG_DATE=<新日期> d455` | 每顆都認得、顏色對；離盤壁至少 1 cm（靠在斜壁上的方塊頂面傾斜，會被當雜訊）；尺量一顆，差 ≤ 5 mm。顏色錯（例如黃色被認成 light_green）就固定白平衡：`export D455_WB=5400` 再看一次（12/01 木紋桌面） |
+| 5 | 操作者用鍵盤對準，Agent 擬合 | 先確認相機沒被碰到（標記像素）。`RIG_DATE=<路線日期> reach --trays outputs/<新日期>-trays/trays.json`：選方塊 → `g` → 用 `w/s a/d` 微調到夾爪正對方塊中心 → `l` 再用 `r/f` 校高度 → `k`。**先 4 顆**：兩個盤子各一近一遠。`q` 回停放位。然後 `corr-fit` | 「left with the new CORR」多數 ≤ 8 mm。改成 `export CORR=...`。沒過、或兩個盤子結果差很多，再補 2–4 顆。記下總共用了幾顆 |
+| 6 | 操作者開 task-server，Agent 跑演練 | 先確認相機沒被碰到（標記像素）。`RIG_DATE=<路線日期> LABEL=<版本> task-server --trays outputs/<新日期>-trays/trays.json`，再 `uv run tools/finals_drill.py --rounds 3` | 夾取 ≥ 9 成；夾空沒有集中在同一方向。集中的話回第 5 步，在那一區多對幾顆 |
 
 第 6 步的夾取都記進成功率地圖（版本名稱就是 `LABEL`）。接下來的優化照 `grasp-refine` skill 做。
 
 ## 判斷
 
+- **方塊時有時無、本來夾得到突然一直夾空**：先比對標記像素，看相機有沒有被碰到。沒動的話，多半是深度漂移：確認程式版本有桌面校正（`depth_scale` 會記在偵測結果裡）。
+- **顏色突然變差**（某個顏色認不到，顏色距離從 0.1–0.2 變成 0.4 以上）：檢查白平衡。D455 會記住上一次固定的白平衡；`D455_WB` 沒設時，程式會把自動白平衡打開。白桌面用自動，木紋桌面才用 5400。
 - **夾空集中在某一個方向**（例如都偏外或偏同一側）：多半是補償或位姿的問題，回第 5 步，不是夾取參數的問題。
 - **放置後沒確認到**、**米盤某格被重複使用**、**粉盤的方塊時有時無**：先看相機和托盤框。
   - 第 3 步的框是否貼合盤緣；
   - 方塊有沒有靠在盤壁上；
   - 看桌面時手臂是否在停放位（在起姿看桌面，手臂可能被誤認成玩偶）。
-- **`corr-fit` 警告誤差隨位置變化**：本來對準的點，套用新 `CORR` 後反而變差。11/30 就發生過：位姿殘差 9.3 mm，粉盤右側靠手臂幾乎不用修，越往左、越往遠越要修。這是相機位姿的問題，不要套用那個 `CORR`。只採用下降點的高度（z），然後重做第 2 步，姿勢更分散、多拍幾個，目標殘差 ≤ 7 mm，再回第 5 步。
-- **擬合殘差偏大**（> 10 mm）：通常是拍的姿勢太集中，或按 Enter 時畫面裡有手。不要拿偏大的位姿進第 5 步，補償會把誤差吸收進去，換個位置就失效。
+- **對準時每顆都要往同一方向推好幾公分**（12/01 單一起點擬合：每顆推 30–45 mm）：位姿收斂錯了，不是手臂的問題。確認 `d455-fit` 有跑 15 個起點（輸出有 `start i/15`），而且挑中的不是第 1 個；兩次拍攝結果應該一致。不要用對準點去修相機位姿當正式做法，那是最後手段。
+- **`corr-fit` 警告誤差隨位置變化**：本來對準的點，套用新 `CORR` 後反而變差。先照上一條檢查位姿；位姿沒問題時，換一隻手臂常會剩 8–10 mm 隨位置變化的誤差（12/01 比賽手臂：關節零點 elbow 約 +4°、wrist_flex 約 +3°），`CORR` 修不掉，但 16/16 照樣夾得到。演練通過就先用，記進報告。
+- **擬合殘差偏大**（> 10 mm）：
+  - 畫面裡有手或有方塊；
+  - 有些點手臂大半跑出畫面（12/01 米盤左遠的點殘差 15–35 mm，已從預設點移除）。場地不同時先看 `--dry-run` 的預覽，點要落在相機看得到手臂的範圍；
+  - 位姿收斂錯（看上兩條）。
+  不要拿偏大的位姿進第 5 步，補償會把誤差吸收進去，換個位置就失效。
+- **為什麼用 `--auto`**：扭力關時伸出去的手臂會掉，手扶的姿勢最後都變成收著的手臂只轉底座。11/27 的 9 個姿勢有 8 個是停放位的 lift／elbow。開扭力讓手臂自己撐住遠處和高處的姿勢，人也不用進畫面。
+- **不能開扭力時**（還沒教路線）：`d455-capture` 不加 `--auto`，扭力關手擺。只擺放手後會停住的姿勢，例如夾爪尖輕靠桌面、或手臂收直立；等它停住、手離開畫面再按 Enter（拍攝中動超過 1° 會被拒收）。
+- **`trays` 自動框失敗**（12/01 木紋桌面：桌面符合米盤的顏色條件，第二個盤子偏灰綠）：Agent 依色相，在每個盤子一個大致範圍內找遮罩，每邊取中段 60% 擬合直線，交點當角點，寫進 `trays.json`，`method` 欄位記下做法。量到的盤子尺寸要跟登記尺寸差 ≤ 1 cm。
 
 ## 報告
 
 最後給操作者一張表：
-- 位姿殘差；
-- 相機相對上一套移動了多少；
+- 手臂（follower id）、桌面、`D455_WB`；
+- 位姿殘差、相機相對起始位姿移了多少、挑中第幾個起點；
 - 托盤框和 P1–P4 的檢查結果；
-- 新舊 `CORR` 和每個對準點補償前、補償後的誤差（mm）；
+- 用了幾顆對準點；新舊 `CORR` 和每個對準點補償前、補償後的誤差（mm）；
 - 演練的夾取 k/n 和每顆耗時；
 - 這一套的檔案：`POSE` 位姿檔、`TRAYS` 托盤框、`REFERENCE` 參考影像。

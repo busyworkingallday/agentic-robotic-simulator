@@ -2,11 +2,11 @@
 without hardware (tools/real_task_server.py --fake).
 
 Arm (duck-typed; agentic_sim.real_task.real_arm.RealArm on the follower):
-  scan()                       -> (blocks, clear, reason): D455 at park; blocks = [{color, tray, x, y, z_top, yaw}] (m)
+  scan()                       -> (blocks, clear, reason): D455 at park or the start pose; blocks = [{color, tray, x, y, z_top, yaw}] (m)
   pick(block, phase)           -> (held: bool, info): park -> start -> grasp -> lift; a miss ends back at park
   place(xy, phase)             -> error str or None: holding -> slot -> open -> rise -> start -> park
   home(open_gripper=True)      -> to park (gripper opened when the hand is empty)
-  at_park() / ee() / gripper_open() / reachable(xy) / home_xyz / pan_xy / slots / plush_slot / plush_method
+  at_park() / at_start() / ee() / gripper_open() / reachable(xy) / home_xyz / pan_xy / slots / plush_slot / plush_method
 The plush toy is a block of colour "plush" in the pink tray (11/28; on the table also counts as storage): pick takes it
 by plush_method ("program": the grasp across the head, default; "act": its ACT policy), place puts it at plush_slot
 (beige P0).

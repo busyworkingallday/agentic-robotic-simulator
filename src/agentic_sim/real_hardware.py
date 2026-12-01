@@ -369,6 +369,26 @@ def open_camera(spec):
         pipeline.stop()
 
 
+def fix_white_balance(active):
+    """D455_WB=<kelvin> fixes the colour sensor's white balance; unset or "auto" keeps auto white balance.
+
+    12/01 practice room (wood table): auto white balance turned the yellow blocks green (classified light_green);
+    5400 K put red / blue / yellow nearest their COLOR_REF entries (distances 0.25 / 0.08-0.16 / 0.27)."""
+    import os
+
+    import pyrealsense2 as rs
+
+    wb = os.environ.get("D455_WB", "").strip()
+    sensor = active.get_device().first_color_sensor()
+    if not wb or wb == "auto":
+        # the sensor keeps a fixed value across pipelines: switch auto back on (12/01: a 4600 K test stuck and the
+        # blue blocks went undetected in the next drill)
+        sensor.set_option(rs.option.enable_auto_white_balance, 1)
+        return
+    sensor.set_option(rs.option.enable_auto_white_balance, 0)
+    sensor.set_option(rs.option.white_balance, float(wb))
+
+
 def start_realsense(serial, enable, first_timeout_ms=5000, reset_wait_s=15.0):
     """Start a RealSense pipeline (enable(config) adds the streams) and wait for the first frameset.
 
@@ -384,8 +404,10 @@ def start_realsense(serial, enable, first_timeout_ms=5000, reset_wait_s=15.0):
         config.enable_device(str(serial))
         enable(config)
         active = pipeline.start(config)
+        fix_white_balance(active)
         try:
             pipeline.wait_for_frames(first_timeout_ms)
+            fix_white_balance(active)   # again once streaming: a switch from auto right at start did not always hold
             return pipeline, active
         except RuntimeError:
             device = active.get_device()

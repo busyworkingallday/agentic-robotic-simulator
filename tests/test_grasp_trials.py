@@ -42,26 +42,26 @@ def test_grid_cells_keep_clear_of_the_rim_and_inside_the_zone():
     assert len(grid_cells(pink, zone, 0.04, 0.05)) < len(cells)       # the plush needs more room
 
 
-def test_every_pick_is_logged_and_a_fallen_plush_asks_the_operator(tmp_path):
+def test_every_pick_is_logged_and_a_plush_on_its_side_is_taken_by_its_side_grasp(tmp_path):
     from real_task_server import RealArm
 
-    class Term:
-        asked = []
-
-        def choose(self, prompt, options):
-            self.asked.append(prompt)
-            return "s"
     arm = RealArm.__new__(RealArm)
     arm.args = Namespace(trial_label=None, trial_log=str(tmp_path / "t.jsonl"))
-    arm.term, arm.plush_method = Term(), "program"
-    arm.plushes = [{"color": "plush", "x": 0.21, "y": 0.13, "z_top": 0.06, "yaw": 0.0, "upright": False}]
+    arm.plush_method, arm.pan_xy, arm.where = "program", (0.023, 0.021), "park"
+    arm._to_start, arm.rest = (lambda: None), (lambda **k: None)
+    arm.placer = Namespace(set_grip=lambda *a: None)
+    planned = []
+    arm.eps = Namespace(grasp_plush=lambda plan: (planned.append(plan), (8.6, None))[1])   # closes empty
+    arm.plushes = [{"color": "plush", "x": 0.21, "y": 0.13, "z_top": 0.06, "height_mm": 60.0, "yaw": 0.0,
+                    "upright": False, "state": "side", "head": [0.21, 0.13],
+                    "parts": {"dog": [0.20, 0.13], "tram": [0.22, 0.13]}}]
     ok, info = arm.pick({"color": "plush", "x": 0.212, "y": 0.131, "z_top": 0.06, "yaw": 0.0}, trial={"cell": [5, 3]})
-    assert not ok and info["reason"] == "fallen" and "倒了" in Term.asked[0]
+    assert not ok and info["reason"] == "missed" and planned[0]["state"] == "side" and planned[0]["part"] == "dog"
     arm._pick_block = lambda block, phase: (True, {"gripper_pct": 16.5, "outward_mm": 10.0})
     assert arm.pick({"color": "red", "x": 0.25, "y": 0.1, "z_top": 0.03, "yaw": 0.2})[0]
     rows = T.load(tmp_path / "t.jsonl")
-    assert [(r["object"], r["success"], r["reason"]) for r in rows] == [("plush", False, "fallen"), ("block", True, "")]
-    assert rows[0]["x"] == 0.21 and rows[0]["cell"] == [5, 3] and rows[0]["source"] == "task-server"
+    assert [(r["object"], r["success"], r["reason"]) for r in rows] == [("plush", False, "missed"), ("block", True, "")]
+    assert rows[0]["plan"]["state"] == "side" and rows[0]["cell"] == [5, 3] and rows[0]["source"] == "task-server"
     assert rows[1]["version"] == "s1" and rows[1]["outward_mm"] == 10.0
 
 
@@ -81,7 +81,7 @@ def test_a_plush_demonstration_is_read_in_the_plan_parameters(tmp_path):
     m = ArmModel(calib, ROOT)
     cmd = dict(CHANNEL) | {"gripper": 10.0}
     ee = m.ee(cmd)
-    p = dict(grasp_params(), radial_mm=3.0, tangential_mm=-2.0)
+    p = {k: v for k, v in grasp_params().items() if k != "states"} | {"radial_mm": 3.0, "tangential_mm": -2.0}
     pan = tuple(m.pan_origin[:2])
     # the head that this close point is the plan for: solve by fixed point (the radial direction depends on the head)
     head = ee[:2].copy()
@@ -104,3 +104,20 @@ def test_a_plush_demonstration_is_read_in_the_plan_parameters(tmp_path):
     assert math.isclose(out["radial_mm"], 3.0, abs_tol=0.15) and math.isclose(out["tangential_mm"], -2.0, abs_tol=0.15)
     assert math.isclose(out["below_top_mm"], p["below_top_mm"], abs_tol=0.15)
     assert out["open_pct"] == 55.0 and out["held_pct"] == 22.0
+
+
+def test_the_carrying_grasp_is_the_last_closure_before_the_carry_not_a_first_try():
+    """12/01 plush demonstrations: closed, lifted, set down, opened and closed again before carrying it away."""
+    import types
+    from grasp_map import carry_marks
+
+    # (gripper %, grasp centre height mm) per frame: down, close (1st), lift 6 cm, down, open, close (2nd), carry, place
+    trace = ([(39, 200)] * 5 + [(39, z) for z in range(200, 60, -20)] + [(g, 60) for g in (33, 26, 20, 15, 10)]
+             + [(10, z) for z in range(60, 125, 15)] + [(10, z) for z in range(120, 45, -15)] + [(36, 45)] * 3
+             + [(g, 45) for g in (32, 28, 25, 23)] + [(23, z) for z in range(45, 130, 10)] + [(23, 130)] * 12
+             + [(23, z) for z in range(130, 60, -20)] + [(39, 60)] * 5)
+    rows = [{"arms": {"right": {"readback": {"gripper": g, "z": z}}}} for g, z in trace]
+    model = types.SimpleNamespace(ee=lambda j: np.array([0.0, 0.0, j["z"] / 1000]))
+    m = carry_marks(rows, model)
+    second = next(i for i, (g, z) in enumerate(trace) if g == 32)
+    assert m["close"] == second - 1 and trace[m["lift"]] == (23, 130) and m["held_pct"] == 23.0

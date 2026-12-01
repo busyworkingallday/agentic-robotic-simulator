@@ -105,14 +105,15 @@ class RealSkill:
 
 
 class RealObserve(RealSkill):
-    """D455 look at the storage tray from park (the arm folded out of the view). Evidence as TaskCamera's Observe,
-    each item with its tracker ID ("block"). 11/30: looks from the start pose (as auto collection before the plush
-    detector) saw the raised arm as a plush and lost blocks near it; the look stays at park."""
+    """D455 look at the storage tray from park or, between blocks, from the start pose (no trip to park: 12/01 the
+    detour start -> park -> start was ~8 s of each ~36 s block). Evidence as TaskCamera's Observe, each item with its
+    tracker ID ("block"). 11/30 a look from the start pose saw the raised arm as a plush and lost blocks near it: the
+    arm now scans the start pose with its own segments left out (agentic_sim.real_plush.scene arm=)."""
     name = "observe"
 
     def run(self):
         self.set_phase("look")
-        if not self.arm.at_park():
+        if not (self.arm.at_park() or self.arm.at_start()):
             if self.ctx.holding is not None:
                 raise RuntimeError("asked to look while holding a block away from park")
             self.set_phase("park")

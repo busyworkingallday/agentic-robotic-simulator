@@ -145,18 +145,18 @@ def log_failure(session, episode, target, style, held, why, path=None):
                              "why": why, "style": style}, ensure_ascii=False) + "\n")
 
 
-def snapshot(read, cam, quads, frames=6, plushes=None):
+def snapshot(read, cam, quads, frames=6, plushes=None, arm=None):
     """D455 detection over a few aligned frames: a block counts when at least half of the frames show it (the same
     colour within MATCH_M), at the median position, yaw by the 4-fold circular mean. 11/30: only the last frame's
     blocks counted, so a block one frame missed (colour just over the tolerance, a depth hole) vanished from the
     scan and the task server saw red and yellow come and go. The plush toy is found first and its parts are not
     blocks (agentic_sim.real_plush); with a list as plushes, the plushes of the last frame are appended to it
-    (positions: median over the frames)."""
+    (positions: median over the frames). arm: the arm's segments when it is in the view (real_plush.scene)."""
     from agentic_sim.real_plush import scene
     seen, toys = [], []
     for _ in range(frames + 3):
         bgr, depth = read()
-        blocks, found, _, _ = scene(bgr, depth, cam, quads)
+        blocks, found, _, _ = scene(bgr, depth, cam, quads, arm=arm)
         seen.append(blocks)
         toys.append(found)
     seen, toys = seen[3:], toys[3:]

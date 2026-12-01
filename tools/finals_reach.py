@@ -77,7 +77,7 @@ class Live:
             lines = self.lines + (["! something over the trays: hidden / shifted blocks"] if info.get("occluded") else [])
             img = draw(bgr, self.cam, blocks, selected=self.selected, quads=self.quads, rejected=rejected,
                        arm=self.arm_xyz, lines=lines, slots=self.slots, next_slot=self.next_slot, zone=self.zone)
-            draw_plush(img, self.cam, plushes)
+            draw_plush(img, self.cam, plushes, tuple(self.model.pan_origin[:2]) if getattr(self, "model", None) else None)
             with self.lock:
                 self.blocks, self.rejected, self.image, self.raw = blocks, rejected, img, (bgr, depth)
 

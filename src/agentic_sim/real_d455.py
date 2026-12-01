@@ -11,6 +11,13 @@ which is cast onto the top plane; a minimum-area rectangle gives the centre and 
 rectangle is not block-sized is rejected (tray rim, a hand, the arm). The colour is the median hue / saturation /
 value of the top face, named by the nearest entry of COLOR_REF (the finals palette: 8 colours); far from every entry
 it is "unknown". A block without depth (holes over its top) is not reported.
+
+The depth top face loses its edges where the depth is smoothed (dim light, dark tops, far blocks): 12/01 evening at
+two thirds of the afternoon brightness the tops measured 13-22 mm instead of 22-30 and blocks were rejected as too
+small or missed. So once a part has a block colour, the pixels of that colour around it that stand more than GROW_MIN
+over the table and are about as bright as its top are added back to its top face (_grow_by_colour): depth decides
+what is a block (TOP_MIN keeps the tray rims out), colour decides how big its top is. On the 12/01 frames: dim 3 -> 6
+of 7 blocks found, tops 28-35 mm (block 29.5), centres within 4 mm of the depth-only ones in good light.
 """
 
 from __future__ import annotations
@@ -24,10 +31,19 @@ EDGE_M = 0.0295
 TOP_MIN = 0.026              # above the beige rim (~23 mm), below a block lying on the table (29.5 mm)
 TOP_MAX = 0.045              # one block (29.5 mm) on a tray floor; grippers / hands above are not blocks
 TOP_BAND = 0.008
+MOUNT_TABLE_Z = -0.0016      # the table in the mount frame (tools/finals_calib.py TABLE_Z): the depth is scaled so the
+                             # table lies here (table_scale) and a z_top is the height over it plus this
+SEED_LOW = 0.018             # a block-coloured seed may start this low (blurred tops in dim light)
+LOW_SEED_CLEAR_M = 0.050     # ... when nothing taller than this is within 5 px (a gripper's tips are not blocks)
 OVER_M, OVER_PX = 0.050, 400   # tray pixels higher than this: something over the trays may hide blocks
 SPLIT_M = 0.048             # a same-colour part longer than this is two or more touching blocks
 SIDE_M = (0.016, 0.042)      # accepted rectangle sides  # 16: far, dark (blue) tops lose ~8 mm to depth edge smoothing
-MIN_PX = 40
+MIN_PX = 15                  # a seed: depth smoothing can leave a dark top only a few pixels over TOP_MIN
+GROW_MIN = 0.022             # colour pixels added to a top face stand this high: its blurred edge, not the lower side faces
+GROW_MIN_LOW = 0.012         # second pass when the top is still small (a depth cone: dark or blurred tops)
+GROW_RETRY_SIDE = 0.022      # ... i.e. its short side under this
+GROW_V_DROP = 15             # ... and are at most this much darker (V) than the seed: side faces seen at an angle are darker
+GROW_PX = 14                 # ... within this many pixels of the depth seed (about half a block at 0.55 m)
 # OpenCV HSV (H 0-180) of the block tops seen by the D455; red / blue / yellow from the 11/25 lab frames, the
 # others first guesses from the palette (tools/finals_reach.py preview prints the measured values to refine them)
 COLOR_REF = {   # D455 median HSV, 11/26 night light: mean of the pink- and beige-tray snapshots (1a)
@@ -179,10 +195,98 @@ def _spread(parts, iters=5):
             break
 
 
+def _merge_same(blocks, near_m=0.015):
+    """One detection per block: detections closer than near_m (two seeds of one blurred top, or one top split into two
+    colours; two blocks' centres are a block apart) -> the larger one."""
+    out = []
+    for b in sorted(blocks, key=lambda b: -b["size_mm"][0] * b["size_mm"][1]):
+        if not any(math.hypot(o["x"] - b["x"], o["y"] - b["y"]) < near_m for o in out):
+            out.append(b)
+    return out
+
+
+def _block_coloured(hsv, refs):
+    """Pixels whose nearest reference colour is within COLOR_TOL (saturated and bright enough): any block colour."""
+    px = hsv.astype(np.float32)
+    best = np.full(px.shape[:2], np.inf, np.float32)
+    for rh, rs, rv in refs:
+        dh = np.abs(px[..., 0] - rh)
+        dh = np.minimum(dh, 180 - dh) / 12.0 * np.minimum(1.0, px[..., 1] / 90.0)
+        best = np.minimum(best, dh ** 2 + ((px[..., 1] - rs) / 90.0) ** 2 + ((px[..., 2] - rv) / 110.0) ** 2)
+    return (best <= COLOR_TOL ** 2) & (px[..., 1] >= MIN_SAT) & (px[..., 2] >= MIN_VAL)
+
+
+def _short_side(cam, us, vs, z):
+    xy = cam.on_plane(np.stack([us, vs], 1), z)[:, :2].astype(np.float32)
+    return min(cv2.minAreaRect(xy)[1]) if len(xy) >= 3 else 0.0
+
+
+def _grow_by_colour(us, vs, ci, hsv, rel, refs, ignore=None, radius=GROW_PX, v_drop=GROW_V_DROP, min_rel=None):
+    """The depth seed (us, vs) of colour index ci joined by the pixels of that colour (nearest reference, within
+    COLOR_TOL, saturated and bright enough) within radius pixels that stand above GROW_MIN and are no more than v_drop
+    darker than the seed (the side faces the camera sees at an angle are darker than the top); the connected part
+    touching the seed."""
+    h, w = rel.shape
+    u0, u1 = max(int(us.min()) - radius, 0), min(int(us.max()) + radius + 1, w)
+    v0, v1 = max(int(vs.min()) - radius, 0), min(int(vs.max()) + radius + 1, h)
+    seed = np.zeros((v1 - v0, u1 - u0), np.uint8)
+    seed[vs - v0, us - u0] = 1
+    near = cv2.dilate(seed, np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)) > 0
+    px = hsv[v0:v1, u0:u1].astype(float)
+    dh = np.abs(px[..., None, 0] - refs[None, None, :, 0])
+    dh = np.minimum(dh, 180 - dh) / 12.0 * np.minimum(1.0, px[..., None, 1] / 90.0)
+    d = np.sqrt(dh ** 2 + ((px[..., None, 1] - refs[None, None, :, 1]) / 90.0) ** 2
+                + ((px[..., None, 2] - refs[None, None, :, 2]) / 110.0) ** 2)
+    same = (d.argmin(-1) == ci) & (d[..., ci] <= COLOR_TOL) & (px[..., 1] >= MIN_SAT) & (px[..., 2] >= MIN_VAL)
+    ok = near & same & (np.nan_to_num(rel[v0:v1, u0:u1], nan=0.0) > (GROW_MIN if min_rel is None else min_rel))
+    if v_drop is not None:
+        ok &= px[..., 2] >= float(np.median(hsv[vs, us, 2])) - v_drop
+    if ignore is not None:
+        ok &= ~ignore[v0:v1, u0:u1]
+    _, lab = cv2.connectedComponents((ok | (seed > 0)).astype(np.uint8))
+    keep = np.isin(lab, np.unique(lab[seed > 0])) & (lab > 0)
+    gv, gu = np.nonzero(keep)
+    return gu + u0, gv + v0
+
+
+def table_scale(depth_m, cam, quads=None, step=4, band=0.01):
+    """The factor that puts the bare table (outside the trays) on MOUNT_TABLE_Z: the D455 depth drifts by a few %
+    over hours (12/01: the table read 17 mm short at 17:15 and 21 mm long at 20:20 while the image, ArUco markers to
+    the pixel, showed the camera had not moved; uncompensated warm-up / temperature). Per pixel the depth the table
+    plane would have along that ray over the measured one; the table is the dominant ratio (median within band of the
+    first median); 1.0 when too little table is seen."""
+    h, w = depth_m.shape[:2]
+    vv, uu = np.mgrid[0:h:step, 0:w:step]
+    d = depth_m[::step, ::step].ravel().astype(np.float64)
+    rays = cam.rays(np.stack([uu.ravel(), vv.ravel()], 1))
+    expect = (MOUNT_TABLE_Z - cam.t[2]) / rays[:, 2]
+    ok = (d > 0.15) & (expect > 0)
+    if quads:
+        inside = np.zeros((h, w), np.uint8)
+        for q in quads.values():
+            cv2.fillPoly(inside, [np.asarray(q, np.int32)], 1)
+        ok &= inside[::step, ::step].ravel() == 0
+    ratio = expect[ok] / d[ok]
+    if ratio.size < 500:
+        return 1.0
+    m = float(np.median(ratio))
+    near = ratio[np.abs(ratio - m) < band]
+    k = float(np.median(near)) if near.size > 300 else m
+    return k if 0.9 < k < 1.1 else 1.0
+
+
+def correct_depth(depth_m, cam, quads=None):
+    """(depth scaled so the table lies on MOUNT_TABLE_Z, the factor): heights and the positions cast from them stop
+    following the D455's depth drift (table_scale)."""
+    k = table_scale(depth_m, cam, quads)
+    return (depth_m * np.float32(k) if k != 1.0 else depth_m), k
+
+
 def detect(bgr, depth_m, cam: Camera, quads=None, ignore=None):
     """Blocks in one aligned colour / depth frame (depth_m: metres per colour pixel, 0 = none).
     Returns (blocks, rejected, info); block x / y / z_top in metres (mount frame), yaw in rad mod 90 deg.
     ignore: pixels left out (bool image; the plush toy, agentic_sim.real_plush.scene)."""
+    depth_m, scale = correct_depth(depth_m, cam, quads)
     H = cam.height_map(depth_m)
     regions = _regions(bgr.shape[:2], quads)
     trays = np.zeros(bgr.shape[:2], bool)
@@ -191,17 +295,22 @@ def detect(bgr, depth_m, cam: Camera, quads=None, ignore=None):
     table = H[(~trays) & (np.abs(H) < 0.02)]
     table_z = float(np.median(table)) if table.size > 500 else 0.0
     rel = H - table_z
-    cand = np.nan_to_num(rel, nan=0.0)
-    cand = (cand > TOP_MIN) & (cand < TOP_MAX)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    bgr_f = bgr.astype(np.float32)
+    names = list(COLOR_REF)
+    refs = np.array([COLOR_REF[c] for c in names], float)
+    z = np.nan_to_num(rel, nan=0.0)
+    # seeds: above both rims, or lower but of a block colour inside a tray (the rims and tray floors are not block
+    # colours; the orange competition arm is: its jaw tips at park hang over the beige tray 20-45 mm up, next to
+    # its taller body; 12/01 evening a blurred top peaked at 28.6 mm)
+    tall = cv2.dilate((z > LOW_SEED_CLEAR_M).astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+    low = (z > SEED_LOW) & trays & _block_coloured(hsv, refs)    # a part touching something taller: see by_tall
+    cand = ((z > TOP_MIN) | low) & (z < TOP_MAX)
     if ignore is not None:
         cand &= ~ignore
     cand = cand.astype(np.uint8)
     cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    bgr_f = bgr.astype(np.float32)
     n, labels, stats, cents = cv2.connectedComponentsWithStats(cand)
-    names = list(COLOR_REF)
-    refs = np.array([COLOR_REF[c] for c in names], float)
     blocks, rejected = [], []
 
     def add(us, vs, top, name, dist, med, split=True):
@@ -244,7 +353,7 @@ def detect(bgr, depth_m, cam: Camera, quads=None, ignore=None):
         tray = next((t for t, r in regions.items() if r[min(max(int(v0), 0), r.shape[0] - 1),
                                                         min(max(int(u0), 0), r.shape[1] - 1)]), None)
         blocks.append({"color": name, "color_distance": round(dist, 2), "hsv": [int(x) for x in med],
-                       "x": float(cx), "y": float(cy), "z_top": top + table_z, "height_mm": round(top * 1000, 1),
+                       "x": float(cx), "y": float(cy), "z_top": top + MOUNT_TABLE_Z, "height_mm": round(top * 1000, 1),
                        "yaw": yaw, "yaw_source": "edges" if yaw_e is not None else "rectangle", "size_mm": [round(w * 1000, 1), round(h * 1000, 1)],
                        "pixel": [float(u0), float(v0)], "tray": tray, "source": "depth"})
 
@@ -252,6 +361,12 @@ def detect(bgr, depth_m, cam: Camera, quads=None, ignore=None):
         if stats[i, cv2.CC_STAT_AREA] < MIN_PX:
             continue
         vs, us = np.nonzero(labels == i)
+        by_tall = bool(tall[vs, us].any())   # touching something taller (a gripper): depth above TOP_MIN only, no growth
+        if by_tall:
+            hi = np.nan_to_num(rel[vs, us], nan=0.0) > TOP_MIN
+            vs, us = vs[hi], us[hi]
+            if len(us) < MIN_PX:
+                continue
         z = rel[vs, us]
         top = float(np.nanpercentile(z, 90))
         keep = z > top - TOP_BAND
@@ -278,13 +393,20 @@ def detect(bgr, depth_m, cam: Camera, quads=None, ignore=None):
                 pv, pu = np.nonzero(lab == j)
                 med = np.median(hsv[pv, pu], 0)
                 name, dist = classify(med)
+                if name != "unknown" and not by_tall:
+                    gu, gv = _grow_by_colour(pu, pv, names.index(name), hsv, rel, refs, ignore)
+                    if _short_side(cam, gu, gv, top + table_z) < GROW_RETRY_SIDE:   # a depth cone: grow lower
+                        gu, gv = _grow_by_colour(pu, pv, names.index(name), hsv, rel, refs, ignore,
+                                                 min_rel=GROW_MIN_LOW)
+                    pu, pv = gu, gv
                 add(pu, pv, top, name, dist, med)
+    blocks = _merge_same(blocks)
     blocks.sort(key=lambda b: (b["tray"] or "~", -b["x"], -b["y"]))
     high = trays & (np.nan_to_num(rel, nan=0.0) > OVER_M)
     if ignore is not None:
         high &= ~ignore
     over = int(np.count_nonzero(high))  # a hand / arm above the trays
-    return blocks, rejected, {"table_z_mm": round(table_z * 1000, 1), "over_trays_px": over,
+    return blocks, rejected, {"table_z_mm": round(table_z * 1000, 1), "depth_scale": round(scale, 4), "over_trays_px": over,
                               "occluded": over > OVER_PX}
 
 

@@ -68,6 +68,39 @@ def test_blocks_arm_and_hand_are_not_plushes():
     assert any("too tall" in r["why"] for r in rejected)
 
 
+def test_a_look_from_the_start_pose_leaves_the_arm_out_and_keeps_the_blocks():
+    from agentic_sim.real_d455 import Camera
+    from agentic_sim.real_kinematics import ARM, ArmModel
+    from agentic_sim.real_route_fake import CHANNEL
+
+    mid = {j: {"id": i + 1, "drive_mode": 0, "homing_offset": 0, "range_min": 1047, "range_max": 3047}
+           for i, j in enumerate((*ARM, "gripper"))}
+    arm = ArmModel(mid, ROOT).segments(CHANNEL)
+    rng = np.random.default_rng(5)
+    surface = []                                      # the raised arm as the depth camera sees it
+    for a, b, r in arm:
+        s, d = rng.uniform(0, 1, (800, 1)), rng.normal(size=(800, 3))
+        surface.append(a + s * (b - a) + d / np.linalg.norm(d, axis=1, keepdims=True) * 0.8 * r)
+    block = block_cloud(0.30, 0.20, rng)
+    assert len(rp.away_from_arm(np.concatenate(surface), arm)) == 0
+    assert len(rp.away_from_arm(block, arm)) == len(block)
+    assert rp.detect(rp.away_from_arm(np.r_[table(rng), block, *surface], arm))[0] == []
+    cam = Camera({"fx": 385.0, "fy": 385.0, "cx": 320.0, "cy": 240.0, "width": 640, "height": 480},
+                 [[0, -1, 0], [-1, 0, 0], [0, 0, -1]], [0.40, 0.19, 0.58])
+    vv, uu = np.mgrid[0:480, 0:640]
+    rays = cam.rays(np.stack([uu.ravel(), vv.ravel()], 1))
+    depth = (-cam.t[2] / rays[:, 2]).reshape(480, 640).astype(np.float32)      # the bare table
+    ee, block = arm[-2][1], [0.30, 0.20, 0.0]
+    (ue, ve), (ub, vb) = cam.project([ee, block]).astype(int)
+    depth[ve - 2:ve + 3, ue - 2:ue + 3] = ((np.asarray(ee) - cam.t) @ cam.R)[2]  # the gripper seen there
+    behind = [ee[0] + 0.03, ee[1], 0.0]               # the table just behind the raised gripper in the image
+    ut, vt = cam.project([behind])[0].astype(int)
+    near = cam.project([ee])[0].astype(int) + [0, 7]   # a block top right beside the gripper in the image
+    depth[near[1], near[0]] = ((cam.points([near], [depth[near[1], near[0]]])[0] + [0, 0, 0.03] - cam.t) @ cam.R)[2]
+    mask = rp.arm_mask(depth, cam, arm)
+    assert mask[ve, ue] and not mask[vb, ub] and not mask[vt, ut] and not mask[near[1], near[0]]
+
+
 def test_block_detections_on_the_plush_are_dropped():
     p = {"x": 0.30, "y": -0.12, "yaw": 0.0, "size_mm": [90.0, 60.0]}
     blocks = [{"x": 0.33, "y": -0.10}, {"x": 0.30, "y": -0.16}, {"x": 0.25, "y": 0.15}]
@@ -77,16 +110,18 @@ def test_block_detections_on_the_plush_are_dropped():
 @pytest.mark.skipif(not glob.glob(str(ROOT / "outputs/d455/*.npz")), reason="no saved D455 frames on this machine")
 def test_no_plush_in_the_saved_lab_frames():
     from agentic_sim.real_place import camera_from_pose
-    cam = camera_from_pose(ROOT / "outputs/d455/pose_261125.json")
+    # the frames span camera mounts (12/01 re-mounted): each must be plush-free under one of the fitted poses
+    cams = [camera_from_pose(p) for p in sorted(glob.glob(str(ROOT / "outputs/d455/pose_*.json")))]
     for f in sorted(glob.glob(str(ROOT / "outputs/d455/*.npz"))):
-        assert rp.detect(rp.mount_points(np.load(f)["depth"], cam))[0] == [], f
+        depth = np.load(f)["depth"]
+        assert any(rp.detect(rp.mount_points(depth, cam))[0] == [] for cam in cams), f
 
 
 def test_grasp_plan_closes_across_the_head_from_the_base_side():
     """The program grasp (11/30): fingers radial, the fixed finger just outside the head on the base side, the grasp
     centre below the detected top; radial / tangential parameters shift it."""
     plush = {"x": 0.21, "y": 0.13, "z_top": 0.105, "head": [0.22, 0.13], "upright": True}
-    p = dict(rp.grasp_params(), radial_mm=0.0, tangential_mm=0.0)
+    p = {k: v for k, v in rp.grasp_params().items() if k != "states"} | {"radial_mm": 0.0, "tangential_mm": 0.0}
     plan = rp.grasp_plan(plush, (0.0, 0.0), p)
     r = math.atan2(0.13, 0.22)
     assert abs(plan["yaw"] - r) < 1e-9
@@ -98,3 +133,60 @@ def test_grasp_plan_closes_across_the_head_from_the_base_side():
     moved = rp.grasp_plan(plush, (0.0, 0.0), dict(p, radial_mm=10.0, tangential_mm=-5.0))
     d = np.subtract(moved["xyz"][:2], plan["xyz"][:2])
     assert abs(d @ [math.cos(r), math.sin(r)] - 0.010) < 1e-9 and abs(d @ [-math.sin(r), math.cos(r)] + 0.005) < 1e-9
+
+
+def test_the_grasp_follows_the_resting_state_and_on_its_side_takes_the_part_nearer_the_arm():
+    """p1 (12/01 demonstrations): sitting -> the head; tilted -> the tram's top end, shallower; side -> the dog,
+    unless it lies more than side_near_margin_mm farther out than the tram, at its own height over the table."""
+    g = rp.grasp_params()
+    sit = rp.grasp_plan({"x": 0.25, "y": 0.10, "z_top": 0.095, "height_mm": 95.0, "head": [0.25, 0.10],
+                         "state": "sitting"}, (0.0, 0.0))
+    tilt = rp.grasp_plan({"x": 0.25, "y": 0.10, "z_top": 0.090, "height_mm": 90.0, "head": [0.25, 0.10],
+                          "state": "tilted"}, (0.0, 0.0))
+    assert sit["state"] == "sitting" and math.isclose(sit["xyz"][2], 0.095 - g["states"]["sitting"]["below_top_mm"] / 1000)
+    assert math.isclose(tilt["xyz"][2], 0.090 - g["states"]["tilted"]["below_top_mm"] / 1000)
+    side = {"x": 0.26, "y": 0.10, "z_top": 0.064, "height_mm": 64.0, "head": [0.26, 0.10], "state": "side"}
+    near_dog = rp.grasp_plan(side | {"parts": {"dog": [0.25, 0.10], "tram": [0.27, 0.10]}}, (0.0, 0.0))
+    far_dog = rp.grasp_plan(side | {"parts": {"dog": [0.30, 0.10], "tram": [0.25, 0.10]}}, (0.0, 0.0))
+    assert near_dog["part"] == "dog" and far_dog["part"] == "tram"
+    assert math.isclose(near_dog["xyz"][2], g["states"]["side"]["side_z_mm"]["dog"] / 1000, abs_tol=1e-9)
+    assert math.isclose(far_dog["xyz"][2], g["states"]["side"]["side_z_mm"]["tram"] / 1000, abs_tol=1e-9)
+    assert abs(math.hypot(far_dog["xyz"][0] - 0.25, far_dog["xyz"][1] - 0.10) - 0.004) < 1e-3   # radial -4 mm
+    assert {sit["open_pct"], tilt["open_pct"], near_dog["open_pct"]} == {37.0}
+
+
+def test_a_box_shaped_part_is_gripped_across_its_short_side_with_the_jaw_opened_for_it():
+    """p2 candidate (12/01 MuJoCo): the tram's end standing up (60 x 50 mm) or the tram on its side (90 x 50 mm) is
+    gripped across its short side, the fixed finger fixed_clear_mm outside it, the jaw opened for the width."""
+    g = {k: v for k, v in rp.grasp_params().items() if k != "states"} | {
+        "radial_mm": 0.0, "tangential_mm": 0.0, "below_top_mm": 14.0, "part_size_mm": [60.0, 50.0],
+        "open_across": "short", "open_pct": 37.0, "open_margin_mm": 6.0,
+        "open_gap_mm": [[30, 46.8], [37, 56.9], [45, 67.7], [50, 74.0], [55, 79.9], [60, 85.3]]}
+    tilt = {"x": 0.25, "y": 0.0, "z_top": 0.09, "height_mm": 90.0, "head": [0.25, 0.0], "top_xy": [0.25, 0.0],
+            "top_yaw": math.radians(20.0), "state": "tilted"}
+    plan = rp.grasp_plan(tilt, (0.0, 0.0), {"states": {"tilted": g}} | g)
+    # the opening direction is the short axis (long axis + 90 deg), the sign nearer the radial (0 deg here)
+    assert abs(((math.degrees(plan["yaw"]) - (20.0 + 90.0 + 180.0)) + 90) % 180 - 90) < 1e-6
+    shift = (25.0 + g["fixed_clear_mm"]) / 1000 - rp.CENTRE_TO_FIXED_M
+    u = np.array([math.cos(plan["yaw"]), math.sin(plan["yaw"])])
+    assert np.allclose(plan["xyz"][:2], np.array([0.25, 0.0]) - u * shift, atol=1e-9)
+    need = 2 * 25.0 + g["fixed_clear_mm"] + 6.0                       # 60 mm gap -> between 37 % and 45 %
+    assert 37.0 < plan["open_pct"] < 45.0 and math.isclose(np.interp(plan["open_pct"], [37, 45], [56.9, 67.7]), need)
+
+
+def test_the_top_outline_of_a_tram_standing_on_its_end_is_its_end_face_not_the_head_below():
+    """Tilted (rigid model in MuJoCo, 12/01): the top 12 mm are the tram's end face; the head sticks out lower."""
+    rng = np.random.default_rng(7)
+    a = math.radians(30.0)
+    R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    uv = rng.uniform([-0.030, -0.025], [0.030, 0.025], (4000, 2))           # 60 x 50 mm end face, long side at 30 deg
+    end = uv @ R.T
+    tram = np.c_[0.25 + end[:, 0], 0.10 + end[:, 1], np.full(4000, 0.090)]
+    hu = rng.uniform(-0.024, 0.024, (2000, 2))
+    head = np.c_[0.25 + 0.05 * math.cos(a + math.pi / 2) + hu[:, 0], 0.10 + 0.05 * math.sin(a + math.pi / 2) + hu[:, 1],
+                 0.060 + rng.uniform(0, 0.015, 2000)]
+    plushes, _, _ = rp.detect(np.r_[table(rng), tram, head])
+    assert len(plushes) == 1
+    p = plushes[0]
+    assert abs(((math.degrees(p["top_yaw"]) - 30.0) + 90) % 180 - 90) < 8.0
+    assert math.hypot(p["top_xy"][0] - 0.25, p["top_xy"][1] - 0.10) < 0.006

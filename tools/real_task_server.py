@@ -9,9 +9,10 @@ arm runs the routines that work on the hardware (agentic_sim.real_task).
 Per block (S1, the program grasp of tools/finals_reach.py): D455 look (park the first time, then the start pose) ->
 grasp (hover, lower, close, wait for the gripper, lift; a miss opens and goes back to the start pose, the executor
 looks again and retries once, RETRY_OUT_MM further from the base when the block is still where it was missed) ->
-carry into the next free beige slot P1-P4 at 11 cm, open, rise -> start pose -> park -> D455 look verifies the
-landing and picks the next block. Every look is taken at park: 11/30 looks from the start pose saw the raised arm as
-a plush (agentic_sim.real_plush) and lost the blocks near it, and a missed block in the beige tray made an occupied
+carry into the next free beige slot P1-P4 at 11 cm, open, rise -> start pose -> D455 look (from the start pose,
+the arm's own segments left out of the detection) verifies the landing and picks the next block. 11/30 looks from the
+start pose without that saw the raised arm as a plush (agentic_sim.real_plush) and lost the blocks near it, so every
+look went to park until 12/01 (~8 s per block); a missed block in the beige tray made an occupied
 slot look free (placed slots now stay taken for the task).
 
 The plush toy: the program grasp across the dog's head (agentic_sim.real_plush.grasp_plan, configs/real_plush.json
@@ -183,14 +184,17 @@ class RealArm:
         from auto_collect import snapshot
         from agentic_sim.real_d455 import open_aligned
         from agentic_sim.real_plush import scene
+        # From the start pose the raised arm is in the view: left out by its segments at the reading (at park it
+        # stays folded below the trays).
+        arm = self.model.segments(self.driver.read()) if self.where == "start" else None
         for attempt in range(2):
             try:
                 read, _, stop = open_aligned(self.args.serial)
                 try:
                     plushes = []
-                    blocks = snapshot(read, self.cam, self.quads, plushes=plushes) + plushes
+                    blocks = snapshot(read, self.cam, self.quads, plushes=plushes, arm=arm) + plushes
                     bgr, depth = read()
-                    info = scene(bgr, depth, self.cam, self.quads)[3]
+                    info = scene(bgr, depth, self.cam, self.quads, arm=arm)[3]
                     self.plushes, self.last_bgr = plushes, bgr
                 finally:
                     stop()
@@ -200,7 +204,33 @@ class RealArm:
                     raise
                 time.sleep(2.0)
         occluded = bool(info.get("occluded"))
+        k = float(info.get("depth_scale", 1.0))
+        if abs(k - 1.0) > 0.03:   # the drift is corrected against the table; a large one is worth a look
+            print(f"（D455 深度漂移 {(k - 1) * 100:+.1f}%，已依桌面校正；相機有沒有移動看 d455-restore 的標記比對）", flush=True)
+        if arm:
+            self._save_look(bgr, depth, arm, blocks, occluded)
         return blocks, not occluded, "托盤上方有手或手臂" if occluded else ""
+
+    def _save_look(self, bgr, depth, arm, blocks, occluded):
+        """A look from the start pose kept for checking: outputs/looks/<run>/look-HHMMSS.png (the arm mask in red,
+        the detections in green) and .npz (colour + aligned depth, the arm segments)."""
+        import cv2
+        from agentic_sim.real_plush import arm_mask
+        out = ROOT / "outputs/looks" / Path(self.args.events).stem
+        out.mkdir(parents=True, exist_ok=True)
+        stem = out / f"look-{time.strftime('%H%M%S')}"
+        mask = arm_mask(depth, self.cam, arm)
+        img = bgr.copy()
+        img[mask] = (0.5 * img[mask] + [0, 0, 127]).astype(np.uint8)
+        for b in blocks:
+            u, v = self.cam.project([[b["x"], b["y"], b.get("z_top", 0.03)]])[0].astype(int)
+            cv2.circle(img, (int(u), int(v)), 6, (0, 255, 0), 2)
+            cv2.putText(img, f"{b['color']} {b.get('tray', '')}", (int(u) + 8, int(v)), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
+                        (0, 255, 0), 1)
+        cv2.putText(img, f"start-pose look: {len(blocks)} blocks" + ("  OCCLUDED" if occluded else ""), (8, 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+        cv2.imwrite(str(stem) + ".png", img)
+        np.savez_compressed(str(stem) + ".npz", bgr=bgr, depth=depth, arm=np.array([[*a, *b, r] for a, b, r in arm]))
 
     def pick(self, block, phase=None, trial=None):
         """One grasp, logged as a trial (agentic_sim.grasp_trials; trial: extras such as the grasp-map cell)."""
@@ -253,18 +283,12 @@ class RealArm:
             {**block, "upright": True}
 
     def _pick_plush_program(self, block, phase=None):
-        """The plush by the program grasp across the head (agentic_sim.real_plush.grasp_plan; docs/grasp-refine.md).
-        Fallen over: the operator stands it up (c, looked at again) or the pick fails ("fallen")."""
+        """The plush by the program grasp for its resting state (agentic_sim.real_plush.grasp_plan: sitting -> the head,
+        tilted -> the tram's top end, side -> the part nearer the arm; docs/grasp-refine.md). Until p1 (12/01) a plush
+        not sitting stopped for the operator to stand it up."""
         from agentic_sim.real_place import OPEN_PCT
         from agentic_sim.real_plush import grasp_plan
         det = self._plush_detection(block)
-        while not det.get("upright", True):
-            phase and phase("operator")
-            if self.term.choose("玩偶倒了：扶正（坐姿、放回原處附近）後按 c 重看；s 放棄這次", {"c": "重看", "s": "放棄"}) != "c":
-                return False, {"reason": "fallen", "at": det}
-            self.scan()
-            det = min(self.plushes, key=lambda p: math.hypot(p["x"] - block["x"], p["y"] - block["y"]),
-                      default={**block, "upright": True})
         plan = grasp_plan(det, self.pan_xy)
         info = {"plan": {k: (np.round(v, 4).tolist() if isinstance(v, list) else v) for k, v in plan.items()},
                 "at": det}

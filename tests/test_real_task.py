@@ -71,6 +71,15 @@ def test_finals_order_on_the_real_adapter_delivers_asks_on_shortage_and_substitu
     assert len(set(xs)) == 3
 
 
+def test_between_blocks_the_arm_looks_from_the_start_pose_and_parks_only_at_the_end():
+    arm = FakeArm(FINALS, seconds=0.01)
+    s = RealSession(arm, log=lambda *a: None)
+    RealHandler(s, fake=True).cmd_task_order(counts={"red": 1, "blue": 2}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    # 12/01: a park trip before every look cost ~8 s of a ~36 s block
+    assert arm.log.count("grasp") == 3 and arm.log[-1] == "park" and "park" not in arm.log[:-1]
+
+
 def test_a_missed_grasp_is_retried_and_waiting_for_a_restock_picks_the_new_block():
     arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01, misses=["red"])
     s = RealSession(arm, log=lambda *a: None)
