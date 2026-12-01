@@ -5,6 +5,7 @@ import json
 import os
 import sys
 
+import numpy as np
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -775,9 +776,10 @@ def test_pick_rejected_report():
     assert W.event(e) == "右下角那顆紅色積木在手臂範圍外，夾不到，已從需求拿掉這一顆。另外還有 2 顆夾得到。"
 
 
-def test_default_config_keeps_the_measured_schema_and_prompt():
-    """pick_by_position is off by default: the model sees exactly what the utterance table was measured with."""
-    agent = ChatAgent(lambda *a, **k: {}, ReplayLLM([]), CFG)
+def test_pick_by_position_off_keeps_the_measured_schema_and_prompt():
+    """pick_by_position off (configs/chat.yaml has it on since 2026-12-01): the model sees exactly what the
+    utterance table was first measured with."""
+    agent = ChatAgent(lambda *a, **k: {}, ReplayLLM([]), dict(CFG, pick_by_position=False))
     assert "order_pick" not in agent.schema["properties"]["intent"]["enum"]
     assert "pick_ref" not in agent.schema["properties"] and "order_pick" not in agent.system
 
@@ -851,3 +853,212 @@ def test_finals_notes_for_a_dropped_delivered_colour_and_an_unseen_delivery():
     assert "紅色 1 已經在米盤，手臂不會夾回" in a.text
     e = {"kind": "task_done", "placement": {"blue": 2}, "ledger": {"delivered": {"blue": 2, "light_green": 1}}}
     assert "相機在米盤沒看到：淺綠色 1" in W.event(e)
+
+
+def test_colours_the_user_never_named_are_asked_back():
+    """2026-12-01, qwen3.5:9b on Ollama: 「我要四顆，順序都可以」 was sent as one blue, one red and one yellow, and
+    「我要最左邊那顆」 as a blue one. No colour the user did not name is sent."""
+    guess = I("order_total", [("blue", 1), ("red", 1), ("yellow", 1)])
+    a = plan(guess, dict(EMPTY_ST, storage={"red": 2, "blue": 2, "yellow": 1}), W, 8, "我要四顆，順序都可以")
+    assert a.kind == "say" and a.reply == "ask"
+    assert a.text == "要哪些顏色、各幾顆？目前看到備料盤有 紅色 2、藍色 2、黃色 1（共 5 顆）。"
+    assert plan(guess, EMPTY_ST, W, 8, "全部都要").text == "要哪些顏色、各幾顆？"          # nothing seen in the tray yet
+    assert plan(guess, EMPTY_ST, W, 8, "每種顏色各一顆").kind == "send"                  # every colour, said so
+    assert plan(guess, EMPTY_ST, W, 8, "一藍一紅一黃").kind == "send"
+    more = I("order_total", [("red", 2), ("blue", 2), ("yellow", 1)])               # 「各」 with colours named
+    assert plan(more, EMPTY_ST, W, 8, "紅的跟藍的各來兩顆").kind == "say"             # yellow was not said
+    assert plan(more, EMPTY_ST, W, 8, "紅的跟藍的各來兩顆，黃色一顆就好").kind == "send"
+    two = dict(ST, ledger=dict(ST["ledger"], target={"red": 1, "blue": 2}))
+    assert plan(I("order_add", [("blue", 1)]), two, W, 8, "再加一顆").text == "要追加哪個顏色、幾顆？"
+    assert plan(I("order_add", [("red", 1)]), ST, W, 8, "再加一顆").kind == "send"     # the order's only colour
+    assert plan(I("order_total", [("red", 4)]), ST, W, 8, "我要四顆").kind == "say"     # a new order: not assumed
+    a = plan(I("order_pick", [("blue", 1)], pick_ref="leftmost"), EMPTY_ST, W, 8, "我要最左邊那顆")
+    assert a.kind == "say" and a.reply == "ask" and "哪個顏色" in a.text
+    # the turn that completes an ask-back may use what was said before it
+    assert plan(I("order_add", [("blue", 2)]), two, W, 8, "兩顆").kind == "say"
+    assert plan(I("order_add", [("blue", 2)]), two, W, 8, "兩顆", context="再來幾顆藍色").kind == "send"
+
+
+TRAY4 = dict(EMPTY_ST, storage={"red": 2, "blue": 1, "yellow": 1})
+
+
+def test_a_count_equal_to_the_tray_or_all_takes_the_whole_tray():
+    """「我要四顆，順序都可以」 with four blocks in the storage tray, 「全部都要」: the program orders the tray as it was
+    last seen (the model is not told the counts), whether the model guessed colours or asked which ones."""
+    guess = I("order_total", [("blue", 4)])
+    asks = I("clarify", reply="請問這四顆積木要什麼顏色？")
+    for text, intent in (("我要四顆，順序都可以", guess), ("我要四顆", asks), ("全部都要", guess), ("全部", asks),
+                         ("我要 4 個，顏色都可以", guess)):
+        a = plan(intent, TRAY4, W, 8, text)
+        assert (a.kind, a.cmd, a.args) == ("send", "task_order", {"counts": {"red": 2, "blue": 1, "yellow": 1},
+                                                                  "mode": "total"}), text
+        assert a.text == "好的，備料盤的 4 顆都要：紅色 2、藍色 1、黃色 1。"
+    for text, intent in (("我要三顆", guess), ("我要三顆", asks),              # not the whole tray: which ones?
+                         ("全部都不要了", guess), ("全部都要嗎", guess),        # not wanted / a question
+                         ("我要四顆綠色的", asks), ("四顆黑的", asks),          # a colour was said
+                         ("我要第四顆", guess), ("我要最左邊四顆", guess),      # a position
+                         ("我要四顆", I("clarify", reply="要放到哪裡？")),      # the model asked about something else
+                         ("我要四顆", I("reject", reply="做不到。"))):
+        assert plan(intent, TRAY4, W, 8, text).kind == "say", text
+    assert plan(guess, EMPTY_ST, W, 8, "我要四顆").kind == "say"               # the tray was not seen yet
+    held = dict(TRAY4, question=dict(HELD, id=1), holding={"block": 1, "color": "red"})
+    assert plan(guess, held, W, 8, "全部都要").kind == "say"                   # a question is open
+    # 「紅色還是藍色？」→「都要」 is those two, not the tray
+    both = plan(I("order_total", [("red", 1), ("blue", 1)]), TRAY4, W, 8, "都要", context="我要一顆\n請問要紅色還是藍色？")
+    assert both.args == {"counts": {"red": 1, "blue": 1}, "mode": "total"}
+    # what was delivered and what is in the hand stay in the order, so what is still needed is exactly the tray
+    going = dict(TRAY4, active=True, state="running", holding={"block": 0, "color": "blue"},
+                 ledger={"revision": 1, "target": {"red": 1, "blue": 1}, "delivered": {"red": 1}, "need": {"blue": 1},
+                         "over": {}})
+    a = plan(guess, going, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"red": 3, "blue": 2, "yellow": 1}, "mode": "total"}
+    assert Ledger.compose(going["ledger"]["target"], a.args["counts"], "total") == {"red": 3, "blue": 2, "yellow": 1}
+    many = dict(EMPTY_ST, storage={"red": 9})
+    assert plan(guess, many, W, 8, "全部都要").reply == "reject"               # above the cap per colour
+
+
+def test_ask_back_context_in_a_dialogue():
+    srv = StubServer(dict(EMPTY_ST, storage={"red": 2, "blue": 2, "yellow": 1}))
+    guess = I("order_total", [("blue", 1), ("red", 1), ("yellow", 1)])
+    green = I("order_total", [("dark_green", 1)])
+    agent = ChatAgent(srv, ReplayLLM([guess, guess, guess, I("clarify", reply="請問您要淺綠色還是深綠色？"),
+                                      green, green]), CFG)
+    assert agent.handle("我要四顆，順序都可以") == ["要哪些顏色、各幾顆？目前看到備料盤有 紅色 2、藍色 2、黃色 1（共 5 顆）。"]
+    assert agent.handle("隨便")[0].startswith("要哪些顏色") and not srv.sent      # the tray listing names nothing
+    assert agent.handle("全部都要") == ["好的，備料盤的 5 顆都要：紅色 2、藍色 2、黃色 1。"]
+    assert srv.sent[-1]["counts"] == {"red": 2, "blue": 2, "yellow": 1} and agent.asked == ""
+    agent.handle("我要綠色的")                     # the model's own either / or question ...
+    agent.handle("深的")                           # ... is completed by this
+    assert len(srv.sent) == 2 and srv.sent[-1]["counts"] == {"dark_green": 1}
+    assert agent.handle("深的")[0].startswith("要哪些顏色") and len(srv.sent) == 2   # no question before it: a guess
+
+
+
+def test_replacing_what_is_missing_is_the_shortage_answer_also_with_a_count():
+    """2026-12-01, finals scene on qwen3.5:9b: with one purple short, 「剩下一顆改成深綠色」 came back as order_set
+    {purple: 0, dark_green: 1}. It was sent as an order (the 「一顆」 kept it from being read as the answer): the
+    delivered purple became an over-delivery and the arm took it back. It is the answer substitute."""
+    q = {"id": 1, "kind": "shortage", "options": ["substitute", "wait"], "missing": {"purple": 1},
+         "available": {"dark_green": 1}, "delivered": {"purple": 1, "orange": 1}, "text": ""}
+    st = dict(ST, state="waiting", question=q, colors_in_scene=["dark_green", "orange", "purple"],
+              ledger={"revision": 1, "target": {"purple": 2, "orange": 1}, "delivered": {"purple": 1, "orange": 1},
+                      "need": {"purple": 1}, "over": {}})
+    said = I("order_set", [("purple", 0), ("dark_green", 1)])
+    for text in ("剩下一顆改成深綠色", "剩下那顆改成深綠色", "缺的那一顆換成深綠色", "用深綠的"):
+        a = plan(said, st, W, 8, text)
+        assert (a.cmd, a.args) == ("task_answer", {"id": 1, "choice": "substitute", "color": "dark_green"}), text
+    # still orders of their own: an addition, a count that is not the missing one, no word of replacing
+    assert plan(I("order_add", [("dark_green", 1)]), st, W, 8, "再加一顆深綠色").cmd == "task_order"
+    assert plan(I("order_set", [("dark_green", 2)]), st, W, 8, "換成兩顆深綠色").cmd == "task_order"
+    assert plan(I("order_add", [("dark_green", 1)]), st, W, 8, "我要一顆深綠色").cmd == "task_order"
+
+
+
+def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
+    """Said before the arm starts (2026-12-01: 「四顆紅色、一顆藍色」 with two reds in the tray was only noticed
+    after both were delivered). The tray is as last seen, so the order is not held back."""
+    st = dict(EMPTY_ST, storage={"red": 2, "blue": 3, "yellow": 2}, placement={})
+    a = plan(I("order_total", [("red", 4), ("blue", 1)]), st, W, 8, "四顆紅色、一顆藍色")
+    assert (a.kind, a.args) == ("send", {"counts": {"red": 4, "blue": 1}, "mode": "total"})
+    assert a.text == ("好的，需求改為 紅色 4、藍色 1。（備料盤目前只看到紅色 2 顆，這張單會缺紅色 2 顆。先送有的，"
+                      "取料前會再看一次，還缺就會問你；想現在改，直接說新的數量。）")
+    assert plan(I("order_total", [("red", 2), ("blue", 1)]), st, W, 8, "兩紅一藍").text == "好的，需求改為 紅色 2、藍色 1。"
+    # what is delivered and what is in the hand count toward the order
+    going = dict(st, active=True, state="running", storage={"red": 1}, placement={"red": 1},
+                 holding={"block": 1, "color": "red"},
+                 ledger={"revision": 1, "target": {"red": 2}, "delivered": {"red": 1}, "need": {"red": 1}, "over": {}})
+    assert "會缺" not in plan(I("order_add", [("red", 1)]), going, W, 8, "再加一顆紅色").text      # 3 = 1 + 1 held + 1
+    assert "會缺紅色 1 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
+    # an empty storage tray with blocks already delivered is known to be empty; nothing seen at all is not judged
+    empty = dict(going, storage={}, holding=None, placement={"red": 2},
+                 ledger=dict(going["ledger"], delivered={"red": 2}, need={}))
+    assert "只看到藍色 0 顆" in plan(I("order_add", [("blue", 1)]), empty, W, 8, "再加一顆藍色").text
+    assert "會缺" not in plan(I("order_total", [("red", 4)]), EMPTY_ST, W, 8, "四顆紅色").text
+    # a colour the scene does not have at all keeps its own note
+    a = plan(I("order_total", [("purple", 1), ("red", 3)]), st, W, 8, "一紫三紅")
+    assert "相機上次沒看到紫色積木" in a.text and "只看到紅色 2 顆，這張單會缺紅色 1 顆" in a.text and "紫色 0" not in a.text
+
+
+
+# ---- Codex cross-exam of b9f9603 (2026-12-01): three cases that went wrong ------------------------------------
+def test_take_all_keeps_a_block_that_is_set_down_but_not_verified_yet():
+    """Between the release and the verification the block is in neither the hand nor the ledger. 「剩下的全部都要」
+    then ordered only the storage tray, and the block just delivered was taken back as an over-delivery."""
+    w = FakeWorld(["red", "blue"])
+    w.ex.order({"red": 1})
+    w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.holding is None
+          and w.ex.skill.phase in ("release", "retreat", "verify"))
+    st = {"active": True, **w.ex.view(), **w.ex.pick_view()}
+    assert st["ledger"]["delivered"] == {} and st["placement"] == {"red": 1} and st["storage"] == {"blue": 1}
+    a = plan(I("order_total", [("blue", 1)]), st, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"blue": 1, "red": 1}, "mode": "total"}
+    w.ex.order(a.args["counts"], a.args["mode"])
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert not [e for e in w.ex.events if e["kind"] == "over_delivery"]
+    assert w.placed() == {"red": 1, "blue": 1} and w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 1}
+
+
+def test_take_all_keeps_a_block_delivered_anyway_that_is_not_verified_yet():
+    """The same moment on the other way into the placement tray: a held block the order no longer needs, answered
+    「照樣送出」 (place with purpose deliver_extra). Left out of the order it was taken back as well."""
+    w = FakeWorld(["red", "blue"])
+    w.ex.order({"red": 1})
+    w.run(lambda w: w.ex.holding is not None and w.ex.skill is not None and w.ex.skill.name == "place")
+    w.ex.order({"blue": 1})
+    w.run(lambda w: w.ex.question is not None)
+    w.ex.answer(w.ex.question["id"], "deliver")
+    w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.holding is None)
+    st = {"active": True, **w.ex.view(), **w.ex.pick_view()}
+    assert st["skill"]["purpose"] == "deliver_extra" and st["ledger"]["delivered"] == {}
+    a = plan(I("order_total", [("blue", 1)]), st, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"blue": 1, "red": 1}, "mode": "total"}
+    w.ex.order(a.args["counts"], a.args["mode"])
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert not [e for e in w.ex.events if e["kind"] == "over_delivery"]
+    assert w.placed() == {"red": 1, "blue": 1} and w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 1}
+
+
+def test_take_all_does_not_order_a_block_the_ledger_will_never_count():
+    """A red that already lies in the placement tray without being delivered by this task (left there, put there by
+    hand): counting it made an order that ended in a shortage question for a red the tray already held."""
+    w = FakeWorld(["red", "blue"])
+    slot = w.ex.cfg["placement_slots"][-1]
+    w.blocks[0] = np.array([slot[0], slot[1], w.floor_z(np.array([slot[0], slot[1], 0.0]))])
+    for _ in range(5):
+        w.step()
+    st = {"active": True, **w.ex.view(), **w.ex.pick_view()}
+    assert st["ledger"]["delivered"] == {} and st["placement"] == {"red": 1} and st["skill"] is None
+    a = plan(I("order_total", [("blue", 1)]), st, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"blue": 1}, "mode": "total"}
+    w.ex.order(a.args["counts"], a.args["mode"])
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert w.ex.state == "done" and w.ex.question is None and w.ex.ledger.snapshot()["delivered"] == {"blue": 1}
+
+
+def test_a_change_of_the_whole_order_is_not_the_shortage_answer():
+    q = {"id": 1, "kind": "shortage", "options": ["substitute", "wait"], "missing": {"purple": 1},
+         "available": {"dark_green": 1}, "delivered": {"purple": 1, "orange": 1}, "text": ""}
+    st = dict(ST, state="waiting", question=q, colors_in_scene=["dark_green", "orange", "purple"],
+              ledger={"revision": 1, "target": {"purple": 2, "orange": 1}, "delivered": {"purple": 1, "orange": 1},
+                      "need": {"purple": 1}, "over": {}})
+    said = I("order_total", [("dark_green", 1)])
+    a = plan(said, st, W, 8, "全部改成一顆深綠色")
+    assert (a.cmd, a.args) == ("task_order", {"counts": {"dark_green": 1}, "mode": "total"})
+    a = plan(said, st, W, 8, "整張改成一顆深綠色")          # 「整張」 is the whole order too: no keep question
+    assert (a.cmd, a.args) == ("task_order", {"counts": {"dark_green": 1}, "mode": "total"})
+    plain = dict(ST, ledger=dict(ST["ledger"], target={"red": 3}))        # no question open
+    assert plan(I("order_total", [("blue", 2)]), plain, W, 8, "整張改成兩顆藍色").args == {"counts": {"blue": 2}, "mode": "total"}
+    assert "要保留嗎" in plan(I("order_total", [("blue", 2)]), plain, W, 8, "改成兩顆藍色").text      # still asked
+    assert plan(said, st, W, 8, "剩下一顆改成深綠色").cmd == "task_answer"          # what the count rule is for
+
+
+def test_keep_answered_with_the_whole_order_is_sent():
+    """「改成兩顆藍色」 → the program asks 「原本的紅色要保留嗎？」 → 「保留」. The model may give the whole order back
+    (red 3, blue 2): red is the colour the question was about, not a guess."""
+    for second, sent in ((I("order_total", [("red", 3), ("blue", 2)]), {"counts": {"red": 3, "blue": 2}, "mode": "total"}),
+                         (I("order_set", [("blue", 2)]), {"counts": {"blue": 2}, "mode": "set"})):
+        srv = StubServer(dict(ST))
+        agent = ChatAgent(srv, ReplayLLM([I("order_total", [("blue", 2)]), second]), CFG)
+        assert "要保留嗎" in agent.handle("改成兩顆藍色")[0] and not srv.sent
+        agent.handle("保留")
+        assert [{k: s[k] for k in ("counts", "mode")} for s in srv.sent] == [sent]

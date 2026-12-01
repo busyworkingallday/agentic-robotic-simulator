@@ -87,7 +87,11 @@ def versions(llm, call) -> dict:
             out["model_server"] = f"llama.cpp {p.get('build_info', '?')}"
             out["model_file"] = os.path.basename(p.get("model_path", ""))
         except Exception:  # noqa: BLE001
-            out["model_server"] = "unknown"
+            try:   # Ollama
+                with urllib.request.urlopen(root + "/api/version", timeout=3) as r:
+                    out["model_server"] = "ollama " + json.loads(r.read())["version"]
+            except Exception:  # noqa: BLE001
+                out["model_server"] = "unknown"
     st = call("status")
     out["engine"] = st.get("backend")
     out["experiment"] = st.get("experiment")

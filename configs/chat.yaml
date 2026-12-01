@@ -15,7 +15,7 @@ history_turns: 6                  # earlier user / assistant turns given to the 
 send_retries: 2                   # transport retries of one request (same request_id: applied once)
 # 「我要左上角那顆紅色」(order_pick). Off by default: on, the model gets one more intent and rule, so the schema and
 # prompt differ from the ones the utterance table was measured with. Turn on after tools/chat_eval.py on the real model.
-pick_by_position: false
+pick_by_position: true
 # Finals rule (docs/real-progress.md): the real arm only picks storage -> placement, nothing is taken back. On, the
 # model also gets the hold / removed answers; turn on together with configs/task.yaml no_return.
 no_return: false

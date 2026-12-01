@@ -287,6 +287,10 @@ class Pick(Skill):
         safe = float(m["safe_z"])
         self.set_phase("rise")
         yield from self.up_to_safe(cancellable=True)
+        if self.ctrl.state.gripper < self.ctrl.p.gripper_open - 1e-6:
+            # left closed by a pick or a carry that dropped its block (_check_drop fails the skill as it is): going
+            # down closed would push the next block away, and every pick after the first drop failed the same way
+            yield from self.gripper(True)
         target = self.params.get("target")
         camera = target is not None and getattr(self.ctx, "camera", None) is not None
         if camera:

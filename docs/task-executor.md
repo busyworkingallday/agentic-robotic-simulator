@@ -56,6 +56,8 @@ flowchart LR
 | `place` | `rise`、`transport` | 停在原處，手上有積木 |
 | | `lower` | 垂直退回安全高度，手上有積木 |
 | | `release`、`retreat`、`verify` | 不可取消（已鬆爪），做完後依結果處理多交 |
+
+`pick` 在 `rise` 階段升到安全高度後，夾爪不是張開的就先張開（2026-12-01）。搬運或抬起時掉落（`dropped`）的技能會直接結束，夾爪停在閉合；原本下一次 `pick` 用閉著的夾爪下降，把積木推開，結果又判成掉落。MuJoCo 隨機 8 顆的場景裡，一顆掉落後接著 5 次夾取全部失敗；修正後同一場景，掉落之後的夾取恢復正常（`tests/test_task.py` 的 `test_a_pick_after_a_dropped_block_opens_the_gripper_first`）。
 | `hold` | `rise`、`hold` | 等回答；回答後結束 |
 | `home` | `rise`、`home` | 有新工作就停 |
 

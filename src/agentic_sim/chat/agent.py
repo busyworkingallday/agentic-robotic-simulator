@@ -33,7 +33,7 @@ import time
 import uuid
 
 from agentic_sim.chat.llm import ServiceError
-from agentic_sim.chat.intent import carry_pick_ref, plan, schema, state_for_prompt, system_prompt
+from agentic_sim.chat.intent import asked_context, carry_pick_ref, plan, schema, state_for_prompt, system_prompt
 from agentic_sim.chat.zh import Words
 
 
@@ -51,6 +51,7 @@ class ChatAgent:
         self.system = system_prompt(cfg["colors"], self.max_count, pick, no_return, self.free_chat)
         self.history: list = []
         self.prev_text = ""        # the user's previous turn (a colour-only follow-up of a position pick)
+        self.asked = ""            # the user's words while the system asks back (intent.asked_context)
         self.transcript: list = []
         self.events_seen = 0
         self.session = uuid.uuid4().hex[:8]
@@ -145,7 +146,7 @@ class ChatAgent:
                 break
             try:
                 data = carry_pick_ref(rep.data, text, self.prev_text, self.words) if self.pick else rep.data
-                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered)
+                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered, self.asked)
             except (KeyError, TypeError, ValueError) as e:   # schema-valid but unusable output
                 rec["attempts"].append({"state": self._key(st), "model_output": rep.data, "failure": "format",
                                         "error": f"{type(e).__name__}: {e}"})
@@ -218,6 +219,10 @@ class ChatAgent:
             out = [act.text]
             break
         rec["replies"] = out
+        last = rec["attempts"][-1] if rec["attempts"] else {}
+        if "action" in last:       # a turn the model failed on changes nothing: the user says it again
+            asked = not drop_context and last["action"] == "say" and last.get("reply") == "ask"
+            self.asked = asked_context(self.asked, text, last.get("intent"), " ".join(out), self.words) if asked else ""
         self.prev_text = text
         self.transcript.append(rec)
         if drop_context:      # the answer was for a question that is no longer the one on screen: forget it
