@@ -998,6 +998,26 @@ def test_take_all_keeps_a_block_that_is_set_down_but_not_verified_yet():
     assert w.placed() == {"red": 1, "blue": 1} and w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 1}
 
 
+def test_take_all_keeps_a_block_delivered_anyway_that_is_not_verified_yet():
+    """The same moment on the other way into the placement tray: a held block the order no longer needs, answered
+    「照樣送出」 (place with purpose deliver_extra). Left out of the order it was taken back as well."""
+    w = FakeWorld(["red", "blue"])
+    w.ex.order({"red": 1})
+    w.run(lambda w: w.ex.holding is not None and w.ex.skill is not None and w.ex.skill.name == "place")
+    w.ex.order({"blue": 1})
+    w.run(lambda w: w.ex.question is not None)
+    w.ex.answer(w.ex.question["id"], "deliver")
+    w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.holding is None)
+    st = {"active": True, **w.ex.view(), **w.ex.pick_view()}
+    assert st["skill"]["purpose"] == "deliver_extra" and st["ledger"]["delivered"] == {}
+    a = plan(I("order_total", [("blue", 1)]), st, W, 8, "剩下的全部都要")
+    assert a.args == {"counts": {"blue": 1, "red": 1}, "mode": "total"}
+    w.ex.order(a.args["counts"], a.args["mode"])
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert not [e for e in w.ex.events if e["kind"] == "over_delivery"]
+    assert w.placed() == {"red": 1, "blue": 1} and w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 1}
+
+
 def test_take_all_does_not_order_a_block_the_ledger_will_never_count():
     """A red that already lies in the placement tray without being delivered by this task (left there, put there by
     hand): counting it made an order that ended in a shortage question for a red the tray already held."""

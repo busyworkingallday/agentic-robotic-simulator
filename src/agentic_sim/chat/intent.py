@@ -394,8 +394,9 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         # A block just set down is in neither the hand nor the ledger until it is verified: left out, it became an
         # over-delivery and was taken back. Only that one: any other block lying in the placement tray is never
         # entered in the ledger, and an order counting it could not be completed.
-        sk = st.get("skill") or {}
-        landing = sk.get("color") if sk.get("name") == "place" and sk.get("purpose") == "deliver" and not held else None
+        sk = st.get("skill") or {}      # into the placement tray: deliver, or deliver_extra (「照樣送出」 for a held block)
+        landing = sk.get("color") if (sk.get("name") == "place" and sk.get("purpose") in ("deliver", "deliver_extra")
+                                      and not held) else None
         for c, n in [(x, 1) for x in (held, landing) if x] + [(c, n) for c, n in (led.get("delivered") or {}).items() if n > 0]:
             counts[c] = counts.get(c, 0) + n
         over = [c for c, n in counts.items() if n > max_count]
