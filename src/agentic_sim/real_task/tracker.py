@@ -4,7 +4,9 @@ The task executor indexes blocks by a fixed ID with a fixed colour (World.colors
 positions, so each scan is matched to the known blocks: same colour within MATCH_M of the last position; a block
 the program moved (place) is moved here first; an unmatched detection takes a same-colour ID that is no longer seen
 (a block restocked at a new spot) or a new ID. Blocks not seen in a scan keep their last position but belong to no
-tray (taken away, or hidden).
+tray (taken away, or hidden). A block taken off the gripper on site (remove) is gone for good: the executor skips its
+ID, so a block restocked later gets a new ID (12/02: the restocked purple took the removed one's ID and was never
+picked).
 
 The plush toy (colour "plush", agentic_sim.real_plush) stands in the pink tray with the blocks (11/28) or on the table
 outside the trays: both count as storage (available to order); in the beige tray it is placed like a block.
@@ -35,6 +37,7 @@ class Tracker:
         self.pos: list = []         # block centre, mount frame (m)
         self.yaw: list = []
         self.tray: list = []        # "storage" / "placement" / None (not seen in the last scan)
+        self.gone: set = set()      # taken off the gripper on site: never matched again
 
     def __len__(self):
         return len(self.colors)
@@ -60,7 +63,7 @@ class Tracker:
         dets = [d for d in detections if tray_of(d) is not None]
         pairs = sorted((math.hypot(d["x"] - self.pos[b][0], d["y"] - self.pos[b][1]), i, b)
                        for i, d in enumerate(dets) for b in range(len(self))
-                       if b not in exclude and self.colors[b] == d["color"])
+                       if b not in exclude and b not in self.gone and self.colors[b] == d["color"])
         used_d, used_b, out = set(), set(), []
         for dist, i, b in pairs:
             if dist > self.match_m or i in used_d or b in used_b:
@@ -72,7 +75,7 @@ class Tracker:
         for i, d in enumerate(dets):
             if i in used_d:
                 continue
-            spare = [b for b in range(len(self)) if b not in used_b and b not in exclude
+            spare = [b for b in range(len(self)) if b not in used_b and b not in exclude and b not in self.gone
                      and self.colors[b] == d["color"] and self.tray[b] is None]
             if spare:
                 b = spare[0]
@@ -92,6 +95,7 @@ class Tracker:
 
     def remove(self, b: int):
         self.tray[b] = None
+        self.gone.add(b)
 
     def counts(self, tray: str) -> dict:
         out = {}

@@ -29,6 +29,7 @@ Each turn's record says what happened: sent, or a reply (ask / reject / info / e
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 
@@ -36,6 +37,8 @@ from agentic_sim.chat.llm import ServiceError
 from agentic_sim.chat.intent import asked_context, carry_pick_ref, plan, schema, state_for_prompt, system_prompt
 from agentic_sim.chat.zh import Words
 
+
+NOT_SEEN = re.compile(r"^(場景裡沒有|場景中沒有|備料盤裡已經沒有)")   # replies from the last look of the table
 
 class ChatAgent:
     def __init__(self, call, llm, cfg: dict, log=None, clock=time.time):
@@ -67,6 +70,16 @@ class ChatAgent:
     # ---- task state ------------------------------------------------------------------------------
     def state(self) -> dict:
         return self.call("task_state")
+
+    def _rescan(self) -> bool:
+        """A fresh look at the table before telling the user a colour is not there. The real arm knows the table only
+        from its last D455 look (12/02: blocks laid out after the server started; 「最左邊那顆藍色」 got 「場景裡沒有藍色
+        積木」 with two blues on the tray). Simulators have no scan command: False, the reply stands."""
+        try:
+            self.call("scan")
+        except Exception:  # noqa: BLE001
+            return False
+        return True
 
     @staticmethod
     def _key(st: dict):
@@ -172,6 +185,11 @@ class ChatAgent:
                     a["action"], a["reply"], a["choice_needed"] = "say", "ask", q["id"]
                     out = [f"這句沒有送出。請先選擇這一題要怎麼處理：{self.words.question(q)}"]
                     break
+            if (act.kind == "say" and act.reply == "reject" and attempt == 0 and not st.get("active")
+                    and NOT_SEEN.match(act.text) and self._rescan()):
+                a["rescanned"] = True             # the last look is old (the real arm, 12/02): look again first
+                st = self.state()
+                continue
             if act.kind != "send":
                 if act.followup and q:
                     st2 = self.state()                     # the question may have changed while the model thought

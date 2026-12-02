@@ -33,6 +33,34 @@ body {
   display: flex; justify-content: center;
 }
 .app { width: 100%; max-width: 760px; height: 100%; display: flex; flex-direction: column; }
+/* body: the chat column and a side panel (desk map). Narrow: the panel sits above the chat and folds while a
+   question waits; wide (>= 820px, a half-screen window at 130 %): two columns, the map beside the chat (12/02: question + map stacked took the
+   whole page). */
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.side { order: -1; }
+.side[hidden] { display: none; }
+.side:not(:has(> :not([hidden]))) { display: none; }   /* nothing to show (simulators, camera off): no empty panel */
+.wrist { margin: 0 16px 8px; padding: 8px 12px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+.wrist[hidden] { display: none; }
+.wrist-head { display: flex; align-items: baseline; gap: 8px; }
+.wrist-head .t { font-weight: 650; font-size: 13.5px; }
+.wrist-head .sub { color: var(--muted); font-size: 12px; }
+.wrist-view { position: relative; margin-top: 6px; aspect-ratio: 4 / 3; max-height: 260px; border-radius: 8px; overflow: hidden;
+  background: var(--surface-2); display: grid; place-items: center; }
+.wrist-view img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.wrist-view img:not([src]) { display: none; }
+.wrist-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13.5px; text-align: center; padding: 12px; }
+.wrist-msg:empty { display: none; }
+@media (min-width: 820px) {
+  .app { max-width: 1320px; }
+  .body { flex-direction: row; }
+  .side { order: 0; width: clamp(290px, 36vw, 460px); flex: none; overflow-y: auto; padding-right: 4px; }
+  .side .map { margin: 0 16px 8px 0; }
+  .side .map svg { max-height: none; }
+  .side .wrist { margin: 0 16px 8px 0; }
+  .side .wrist-view { max-height: none; }
+}
 header {
   display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px;
 }
@@ -52,6 +80,18 @@ button { font: inherit; cursor: pointer; }
 .btn:active { transform: scale(.97); }
 .btn.warn { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, var(--border)); }
 .btn[hidden] { display: none; }
+/* top-right arm controls: pause / resume / end and park (12/02: icons instead of the 暫停手臂 text button) */
+.hbtn {
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); display: grid; place-items: center; padding: 0; transition: background .15s, transform .1s;
+}
+.hbtn svg { width: 17px; height: 17px; }
+.hbtn:hover:not(:disabled) { background: var(--surface-2); }
+.hbtn:active:not(:disabled) { transform: scale(.94); }
+.hbtn:disabled { opacity: .35; cursor: default; }
+.hbtn.warn { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, var(--border)); }
+.hbtn[hidden] { display: none; }
+.hbtn.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
 .question {
   margin: 0 16px 8px; padding: 12px 14px; border-radius: 12px;
@@ -110,6 +150,24 @@ main { flex: 1; overflow-y: auto; padding: 8px 16px 16px; scroll-behavior: smoot
 .progress .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; opacity: .5; }
 .progress.live { color: var(--progress); }
 .progress.live .pulse { background: var(--progress); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
+/* 12/02: a run of motion lines is one group; only the latest shows, the earlier ones fold under it (click to open) */
+.pgroup { margin: 3px 0 3px 4px; animation: rise .18s ease-out; }
+.pgroup .progress { margin: 0; animation: none; }
+.pgroup .phead { cursor: pointer; border-radius: 6px; padding: 1px 4px 1px 0; }
+.pgroup .phead:hover { background: var(--surface-2); }
+.pgroup .more { margin-left: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.pgroup .more::before { content: "▸ "; }
+.pgroup.open .more::before { content: "▾ "; }
+.pgroup .plist { display: none; border-left: 2px solid var(--border); margin: 2px 0 4px 3px; padding-left: 10px; }
+.pgroup.open .plist { display: block; }
+.pgroup .plist .progress { font-size: 12.5px; padding: 1px 0; }
+.pgroup .plist .progress .pulse { display: none; }
+.progress.live > span:not(.more) {
+  background: linear-gradient(90deg, var(--progress) 0%, var(--progress) 35%, color-mix(in srgb, var(--progress) 30%, var(--text)) 50%, var(--progress) 65%, var(--progress) 100%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: sweep 2.2s linear infinite;
+}
+@keyframes sweep { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 .thinking { color: var(--muted); font-size: 13.5px; margin: 6px 4px; }
 .thinking i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
 .thinking i:nth-child(2) { animation-delay: .2s; } .thinking i:nth-child(3) { animation-delay: .4s; }
@@ -178,6 +236,30 @@ textarea {
 .icon.rec { background: var(--error); color: #fff; animation: pulse 1.2s ease-in-out infinite; }
 .icon svg { width: 18px; height: 18px; }
 .under { display: flex; gap: 12px; align-items: baseline; margin: 6px 4px 0; min-height: 18px; }
+/* model numbers (context, tok/s) are for developers: hidden until the ⓘ is clicked (12/02) */
+.usage-toggle { border: 0; background: none; color: var(--muted); font-size: 12px; padding: 0 2px; cursor: pointer; }
+body:not(.devinfo) .usage { display: none !important; }
+/* the beige slots P1-P4 (P0: the plush) next to the map title */
+.slots { display: inline-flex; gap: 4px; margin-left: auto; align-items: center; flex-wrap: wrap; }
+.map summary { flex-wrap: wrap; row-gap: 4px; }
+.map summary .t, .map summary .sub, .slots .lbl2 { white-space: nowrap; }
+.side .map summary .sub { display: none; }       /* the side panel is narrow: the slots need the room */
+.slots .slot { min-width: 26px; height: 22px; padding: 0 4px; border-radius: 5px; font-size: 11.5px; display: grid;
+  place-items: center; border: 1.2px dashed var(--border); color: var(--muted); font-variant-numeric: tabular-nums; }
+.slots .slot.full { border-style: solid; color: #fff; font-weight: 650; }
+.slots .slot.light { color: #222; }
+.slots .lbl2 { color: var(--muted); font-size: 12px; margin-right: 2px; }
+/* a question in the log: one line pointing at the card (the card holds the full text); click for the text */
+.row.qref .bubble { cursor: pointer; padding: 5px 12px; font-size: 13.5px; }
+.row.qref .bubble .full { display: none; }
+.row.qref.open .bubble .full { display: block; margin-top: 4px; }
+/* 展示模式 (projector): larger text, developer and tool bits hidden */
+body.show { font-size: 18px; }
+body.show header h1 { font-size: 21px; }
+body.show .under, body.show #toolbtn, body.show .map .legend { display: none; }
+body.show .progress { font-size: 16px; }
+body.show .question .text { font-size: 19px; }
+body.show .app { max-width: none; }
 .hint { color: var(--muted); font-size: 12px; flex: 1; }
 .usage { color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .usage b { font-weight: 600; }
@@ -199,25 +281,27 @@ textarea {
     <h1>SO-101 任務助理</h1>
     <div class="status"><i class="dot" id="dot"></i><span id="status">連線中…</span></div>
     <div class="ctl">
-      <button class="btn warn" id="pause" title="與模擬器面板的 Pause 相同">暫停手臂</button>
-      <button class="btn" id="resume" hidden>繼續</button>
+      <button class="hbtn" id="showbtn" title="展示模式（字放大、隱藏工具與開發資訊）" aria-label="展示模式" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M12 16.5v3.5M8 20h8"/></svg></button>
+      <button class="hbtn" id="wristbtn" title="腕部相機畫面（開／關）" aria-label="腕部相機" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h3l1.6-2.5h7.8L17.5 8h3v11h-17z"/><circle cx="12" cy="13.3" r="3.4"/></svg></button>
+      <button class="hbtn warn" id="pause" title="暫停手臂（停在原處）" aria-label="暫停手臂">
+        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
+      <button class="hbtn" id="resume" title="繼續手臂（暫停後接著做）" aria-label="繼續手臂" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5l11 7-11 7z"/></svg></button>
+      <button class="hbtn" id="park" title="結束並停放（回停放位、關扭力，伺服器結束）" aria-label="結束並停放" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3.5v8"/><path d="M7.2 6.6a7.3 7.3 0 1 0 9.6 0"/></svg></button>
     </div>
   </header>
 
+  <div class="body">
+  <div class="chat">
   <section class="question" id="question" hidden>
     <div class="label">待回答</div>
     <div class="text" id="qtext"></div>
     <div class="quick" id="qquick"></div>
   </section>
 
-  <details class="map" id="map" hidden open>
-    <summary><span class="t">桌面俯視</span><span class="sub">站在手臂後方往前看</span><span class="place" id="mapplace"></span></summary>
-    <svg id="mapsvg" viewBox="0 0 320 170" preserveAspectRatio="xMidYMid meet"></svg>
-    <div class="legend">
-      <span><i class="sw"></i>夾得到</span><span><i class="sw off"></i>夾不到</span><span><i class="sw ring"></i>正在夾</span><span><i class="sw skip"></i>夾空先跳過</span>
-      <span class="say">說「最左邊那顆藍色」時，左右遠近就照這張圖。</span>
-    </div>
-  </details>
 
   <main id="log">
     <div class="empty" id="empty">
@@ -267,8 +351,24 @@ textarea {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
     </div>
-    <div class="under"><div class="hint" id="hint"></div><div class="usage" id="usage" hidden></div></div>
+    <div class="under"><div class="hint" id="hint"></div><div class="usage" id="usage" hidden></div><button class="usage-toggle" id="usagebtn" title="顯示／隱藏模型用量（上下文、速度）">ⓘ</button></div>
   </footer>
+  </div>
+  <aside class="side" id="side">
+    <details class="map" id="map" hidden open>
+    <summary><span class="t">桌面俯視</span><span class="sub">站在手臂後方往前看</span><span class="place" id="mapplace"></span><span class="slots" id="slots" hidden></span></summary>
+    <svg id="mapsvg" viewBox="0 0 320 170" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="legend">
+      <span><i class="sw"></i>夾得到</span><span><i class="sw off"></i>夾不到</span><span><i class="sw ring"></i>正在夾</span><span><i class="sw skip"></i>夾空先跳過</span>
+      <span class="say">說「最左邊那顆藍色」時，左右遠近就照這張圖。</span>
+    </div>
+  </details>
+    <section class="wrist" id="wrist" hidden>
+      <div class="wrist-head"><span class="t">腕部相機</span><span class="sub" id="wristsub"></span></div>
+      <div class="wrist-view"><img id="wristimg" alt="腕部相機畫面"><div class="wrist-msg" id="wristmsg"></div></div>
+    </section>
+  </aside>
+  </div>
 </div>
 
 <script>
@@ -291,26 +391,63 @@ function takeBound() { const s = bound === UNSET ? onScreen : bound; bound = UNS
 function atBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 80; }
 function scroll(force) { if (force || atBottom()) log.scrollTop = log.scrollHeight; }
 function clearEmpty() { const e = $("empty"); if (e) e.remove(); }
-function settleProgress() { if (liveProgress) { liveProgress.classList.remove("live"); liveProgress = null; } }
+let pgroup = null;            // the current run of motion lines (ends at any other row)
+function settleProgress() {
+  if (liveProgress) { liveProgress.classList.remove("live"); liveProgress = null; }
+  pgroup = null;
+}
+function addProgress(text) {
+  if (!pgroup) {
+    if (liveProgress) liveProgress.classList.remove("live");
+    pgroup = document.createElement("div");
+    pgroup.className = "pgroup";
+    pgroup.innerHTML = '<div class="phead"></div><div class="plist"></div>';
+    pgroup.querySelector(".phead").onclick = (e) => e.currentTarget.parentElement.classList.toggle("open");
+    log.insertBefore(pgroup, thinkingEl);
+  }
+  const head = pgroup.querySelector(".phead"), list = pgroup.querySelector(".plist");
+  const prev = head.querySelector(".progress");
+  if (prev) { prev.classList.remove("live"); list.appendChild(prev); }
+  const el = document.createElement("div");
+  el.className = "progress live";
+  el.innerHTML = '<i class="pulse"></i><span></span>';
+  el.querySelector("span").textContent = text;
+  const n = list.children.length;
+  if (n) {
+    const more = document.createElement("span");
+    more.className = "more"; more.textContent = `前 ${n} 步`;
+    el.appendChild(more);
+    head.title = "點一下展開／收合前面的步驟";
+  }
+  head.innerHTML = ""; head.appendChild(el);
+  list.querySelectorAll(".more").forEach((m) => m.remove());
+  liveProgress = el;
+}
 
 function addRow(kind, text) {
   clearEmpty();
   const stick = atBottom() || kind === "user";
   if (kind === "progress") {
-    settleProgress();
-    const el = document.createElement("div");
-    el.className = "progress live";
-    el.innerHTML = '<i class="pulse"></i><span></span>';
-    el.querySelector("span").textContent = text.replace(/^\[進度\]\s*/, "");
-    log.insertBefore(el, thinkingEl);
-    liveProgress = el;
+    addProgress(text.replace(/^\[進度\]\s*/, ""));
   } else {
     if (kind !== "user") settleProgress();   // a report, reply or question: the motion line is no longer "now"
+    else pgroup = null;                       // a user line ends the group; the motion line stays live until the next
     const row = document.createElement("div");
     row.className = "row " + kind;
     const b = document.createElement("div");
     b.className = "bubble";
     b.textContent = kind === "system" ? text.replace(/^\[系統\]\s*/, "") : text;
+    const qm = kind !== "user" && text.match(/（問題 (\d+)）\s*$/);
+    if (qm) {                // the card above holds the question: the log keeps one line, click for the full text
+      row.classList.add("qref");
+      b.textContent = "";
+      const head = document.createElement("span");
+      head.textContent = `❓ 問題 ${qm[1]}（題目在上方，點這裡看全文）`;
+      const full = document.createElement("div");
+      full.className = "full"; full.textContent = text.replace(/^\[系統\]\s*/, "");
+      b.append(head, full);
+      b.onclick = () => row.classList.toggle("open");
+    }
     row.appendChild(b);
     log.insertBefore(row, thinkingEl);
   }
@@ -334,8 +471,17 @@ function setBusy(on) {
   setThinking(on);
 }
 
+const wide = window.matchMedia("(min-width: 820px)");
+let mapFolded = false;          // folded by a question (narrow screens), reopened when it is answered
+function foldMap(question) {
+  const m = $("map");
+  if (question && !wide.matches && m.open) { m.open = false; mapFolded = true; }
+  else if (!question && mapFolded) { m.open = true; mapFolded = false; }
+}
+
 function showQuestion(text, qid, quick) {
   const box = $("question");
+  foldMap(!!text);
   if (!text) { box.hidden = true; displayed(null); return; }
   $("qtext").textContent = text;
   const q = $("qquick");
@@ -351,7 +497,11 @@ function showQuestion(text, qid, quick) {
 }
 
 function setStatus(text, state) {
-  $("status").textContent = text;
+  // 「模擬器 real｜模型 qwen3.5:latest（ollama 0.20.4，暖機 6 秒）」 -> 「實機 · qwen3.5」; the full text in the tooltip
+  const be = (text.match(/模擬器\s*(\w+)/) || [])[1], model = (text.match(/模型\s*([^\s（(｜|]+)/) || [])[1];
+  const short = be || model ? [be === "real" ? "實機" : be, model && model.replace(/:latest$/, "")].filter(Boolean).join(" · ") : text;
+  $("status").textContent = short;
+  $("status").parentElement.title = text;
   $("dot").className = "dot" + (state ? " " + state : "");
 }
 
@@ -377,7 +527,7 @@ function handle(m) {
     case "question": showQuestion(m.text, m.qid, m.quick); break;
     case "idle": setBusy(false); break;
     case "scene": drawMap(m.scene); break;
-    case "paused": $("pause").hidden = m.paused; $("resume").hidden = !m.paused; break;
+    case "paused": $("pause").disabled = m.paused; $("resume").disabled = !m.paused; break;
     case "usage": showUsage(m); break;
     case "jog": if (m.active) openJog(); break;
   }
@@ -466,6 +616,21 @@ function drawMap(scene) {
   }
   const pl = Object.entries(scene.placement || {});
   $("mapplace").innerHTML = pl.length ? "米盤：" + pl.map(([c, n]) => `<b>${c} ${n}</b>`).join("、") : "米盤：空";
+  const sl = $("slots");
+  if (scene.slots && scene.slots.length) {            // the real arm: each beige slot, filled with what was seen there
+    sl.innerHTML = '<span class="lbl2">米盤</span>';
+    for (const x of scene.slots) {
+      const el = document.createElement("span");
+      const full = x.color && x.color !== "placed";
+      el.className = "slot" + (full ? " full" : "") + (full && LIGHT.has(x.color) ? " light" : "");
+      if (full) el.style.background = SWATCH[x.color] || "#999";
+      if (x.color === "placed") { el.style.borderStyle = "solid"; }
+      el.textContent = full ? (x.color === "plush" ? "犬" : x.short) : x.name;
+      el.title = `${x.name}：${full ? (scene.names[x.color] || x.short || x.color) : x.color === "placed" ? "放過，這次沒看到" : "空"}`;
+      sl.appendChild(el);
+    }
+    sl.hidden = false; $("mapplace").hidden = true;
+  } else { sl.hidden = true; $("mapplace").hidden = false; }
   box.hidden = false;
 }
 
@@ -532,7 +697,19 @@ function addToolRow(name, label) {
   scroll(true);
 }
 const toolsBox = $("tools");
-function loadTools() { fetch("/api/tools").then((r) => r.json()).then((r) => { tools = r.tools || []; }).catch(() => {}); }
+function loadTools() {
+  fetch("/api/tools").then((r) => r.json()).then((r) => {
+    tools = r.tools || [];
+    $("park").hidden = !tools.some((t) => t.name === "park");     // the real arm only
+  }).catch(() => {});
+}
+$("park").onclick = (e) => {      // same as the tool 結束並停放: its confirmation in the tools box
+  e.stopPropagation();
+  const t = tools.find((t) => t.name === "park");
+  if (!t) return;
+  toolsBox.hidden = false;
+  pickTool(t);
+};
 function slashQuery() { const v = input.value; return v.startsWith("/") ? v.slice(1).trim().toLowerCase() : null; }
 function openTools(query) {
   confirming = null; hint.textContent = "";
@@ -696,7 +873,41 @@ $("jogend").onclick = async () => {
 
 // ---- voice: hold the mic button. Server whisper if enabled, else the browser's recogniser ---------------------
 let serverStt = false, rec = null, chunks = [], recog = null;
-fetch("/api/info").then((r) => r.json()).then((i) => { serverStt = i.stt; }).catch(() => {});
+fetch("/api/info").then((r) => r.json()).then((i) => { serverStt = i.stt; $("wristbtn").hidden = !i.wrist; }).catch(() => {});
+
+// ---- wrist camera (real arm): off by default; turning it on checks the camera first ----------------------------
+let wristOn = false;
+function wristShow(msg, sub) { $("wristmsg").textContent = msg || ""; $("wristsub").textContent = sub || ""; }
+async function wristToggle() {
+  const btn = $("wristbtn"), img = $("wristimg");
+  wristOn = !wristOn;
+  btn.classList.toggle("on", wristOn); btn.setAttribute("aria-pressed", String(wristOn));
+  $("wrist").hidden = !wristOn;
+  if (!wristOn) { img.removeAttribute("src"); wristShow(""); return; }
+  wristShow("檢查相機中…");
+  const st = await fetch("/api/wrist/status").then((r) => r.json()).catch(() => ({ connected: false, reason: "連不上聊天服務" }));
+  if (!wristOn) return;
+  if (!st.connected) { wristShow(st.reason || "尚未接上相機"); return; }
+  wristShow("開啟中…", "即時");
+  img.onload = () => wristShow("", "即時");
+  img.onerror = () => { img.removeAttribute("src"); if (wristOn) wristShow("腕部相機打不開（可能被其他程式占用，或剛拔掉）"); };
+  img.src = "/api/wrist.mjpg?t=" + Date.now();
+}
+$("wristbtn").onclick = wristToggle;
+
+// ---- 展示模式 and the ⓘ model numbers: per viewer, remembered in this browser ----------------------------------
+function remember(key, on) { try { localStorage.setItem(key, on ? "1" : "0"); } catch (e) { /* private window */ } }
+function recall(key) { try { return localStorage.getItem(key) === "1"; } catch (e) { return false; } }
+function setShow(on) {
+  document.body.classList.toggle("show", on);
+  $("showbtn").classList.toggle("on", on); $("showbtn").setAttribute("aria-pressed", String(on));
+  remember("chat.show", on);
+}
+$("showbtn").onclick = () => setShow(!document.body.classList.contains("show"));
+$("usagebtn").onclick = () => { const on = !document.body.classList.contains("devinfo");
+  document.body.classList.toggle("devinfo", on); remember("chat.devinfo", on); };
+setShow(recall("chat.show"));
+document.body.classList.toggle("devinfo", recall("chat.devinfo"));
 const BrowserSR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 function putText(t) {

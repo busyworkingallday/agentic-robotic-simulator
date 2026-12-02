@@ -61,14 +61,22 @@ class Words:
             missing = "、".join(f"{NUM.get(n, n)}{self.short(c)}" for c, n in (q.get("missing") or {}).items())
             refill = "、".join(self.short(c) for c in (q.get("missing") or {}))
             head = f"{done}已放好，" if done else ""
-            return (f"{head}還缺{missing}。要換成{self.short(cands[0])}的，還是等你補{refill}？（問題 {q['id']}）")
+            return (f"{head}還缺{missing}。{self.far(q)}要換成{self.short(cands[0])}的，還是等你補{refill}？（問題 {q['id']}）")
         if k == "shortage":       # the choices the question really has (the finals: substitute / wait only)
             ways = [w for o, w in (("substitute", "換成其他顏色"), ("reduce", "減少數量"), ("wait", "等補料"))
                     if o in q.get("options", [])]
-            return (f"已交付 {self.counts(q.get('delivered'))}，還缺 {self.counts(q.get('missing'))}，來源盤已經沒有了。"
+            gone = self.far(q) or "來源盤已經沒有了。"
+            return (f"已交付 {self.counts(q.get('delivered'))}，還缺 {self.counts(q.get('missing'))}，{gone}"
                     f"來源盤剩下：{self.counts(q.get('available'))}。要{'、'.join(ways[:-1]) + '，還是' if len(ways) > 1 else ''}"
                     f"{ways[-1] if ways else '怎麼處理'}？（問題 {q['id']}）")
         return f"{q.get('text', '')}（問題 {q.get('id')}）"
+
+    def far(self, q: dict) -> str:
+        """The real arm: blocks of a missing colour outside the safe grasp zone (not tried; 12/02)."""
+        far = q.get("out_of_reach") or {}
+        if not far:
+            return ""
+        return f"來源盤的{self.counts(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
 
     # ---- executor events -> reports (None = not reported in the chat) ---------------------------------
     def event(self, e: dict) -> str | None:

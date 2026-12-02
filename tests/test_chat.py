@@ -1084,3 +1084,32 @@ def test_keep_answered_with_the_whole_order_is_sent():
         assert "要保留嗎" in agent.handle("改成兩顆藍色")[0] and not srv.sent
         agent.handle("保留")
         assert [{k: s[k] for k in ("counts", "mode")} for s in srv.sent] == [sent]
+
+
+def test_a_colour_missing_from_the_last_look_is_looked_for_again_before_saying_no():
+    """The real arm knows the table from its last D455 look (12/02: blocks laid out after the server started; 「最左邊
+    那顆紅色」 got 「場景裡沒有」). The chat looks again once, then plans with the new state."""
+    seen = {"scan": 0}
+    empty = {"active": False, "colors_in_scene": [], "storage": {},
+             "ledger": {"revision": 0, "target": {}, "delivered": {}, "need": {}, "over": {}}}
+    reds4 = dict(load("configs/chat/utterances.yaml")["presets"]["reds4"], active=False)
+    sent = []
+
+    def call(cmd, **args):
+        if cmd == "scan":
+            seen["scan"] += 1
+            return {}
+        if cmd == "task_state":
+            return reds4 if seen["scan"] else empty
+        sent.append((cmd, args))
+        return {"queued": True}
+    llm = ReplayLLM({"最左邊那顆紅色": I("order_pick", [("red", 1)], pick_ref="leftmost")})
+    out = ChatAgent(call, llm, CFG).handle("最左邊那顆紅色")
+    assert seen["scan"] == 1 and sent and sent[0][1]["pick"] == {"color": "red", "ref": "leftmost"}, out
+
+    def no_scan(cmd, **args):                         # a simulator: no scan command, the reply stands
+        if cmd == "scan":
+            raise RuntimeError("unknown command")
+        return empty
+    llm = ReplayLLM({"最左邊那顆紅色": I("order_pick", [("red", 1)], pick_ref="leftmost")})
+    assert ChatAgent(no_scan, llm, CFG).handle("最左邊那顆紅色") == ["場景裡沒有紅色積木。"]

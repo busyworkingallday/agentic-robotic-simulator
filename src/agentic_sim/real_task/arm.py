@@ -30,7 +30,7 @@ FAKE_SLOTS = [(0.210, -0.065), (0.210, -0.120), (0.265, -0.065), (0.265, -0.120)
 FAKE_PLUSH_SLOT = (0.215, -0.197)
 FAKE_PLUSH_AT = (0.215, 0.13)    # the near-right corner of the pink tray (configs/scenes/lab_20261128_plush.yaml)
 FAKE_HOME = (0.08, 0.0, 0.20)
-REACH_M = 0.32
+REACH_M = 0.35        # the competition arm reaches 294-345 mm (12/01); the test tables put blocks out to ~0.34
 
 
 def _inside(box, x, y):

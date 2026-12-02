@@ -58,10 +58,13 @@ def real_task_config(arm, path: str = "configs/task.yaml", standby_after: int | 
 
 class RealTaskExecutor(TaskExecutor):
     def __init__(self, arm, tracker, cfg: dict, dt: float = 1 / 30, log=print, event_log: str | None = None):
+        # skip_unreachable (set below): 12/02 a dark green 42 cm out was tried twice (IK 無解), then the question said
+        # the tray had none left
         world = World(trays={"storage": {}, "placement": {}}, edge=EDGE_M, colors=tracker.colors, init_pos=[],
                       home=np.asarray(arm.home_xyz, float), slots=[list(s) for s in cfg["placement_slots"]])
         super().__init__(CtrlStub(arm), world, cfg, dt, log=log, event_log=event_log)
         self.arm, self.tracker = arm, tracker
+        self.skip_unreachable = True
         self.camera = "d455"        # observations come from Observe skills (the D455 at park)
         self.t_origin = time.monotonic()
         # Finals: after this many verified deliveries the arm goes to standby (park) and takes no new look until
@@ -121,7 +124,22 @@ class RealTaskExecutor(TaskExecutor):
             self.emit("waiting_operator", delivered=len(self.delivery_seq))
 
     def view(self) -> dict:
-        return {**super().view(), "waiting_operator": self.waiting_operator}   # the chat's 「好了，繼續」
+        return {**super().view(), "waiting_operator": self.waiting_operator,   # the chat's 「好了，繼續」
+                "slots": self.slot_view()}
+
+    def slot_view(self) -> list:
+        """The beige slots for the chat page's map (12/02): what the last look saw in each (within 4 cm), or "placed"
+        when this task placed there and the look did not see it."""
+        tr, out = self.tracker, []
+        named = [(f"P{i + 1}", xy) for i, xy in enumerate(self.cfg["placement_slots"])]
+        if getattr(self.arm, "plush_slot", None) is not None:
+            named.append(("P0", self.arm.plush_slot))
+        for name, xy in named:
+            seen = next((c for b, c in enumerate(tr.colors) if tr.tray[b] == "placement"
+                         and np.hypot(tr.pos[b][0] - xy[0], tr.pos[b][1] - xy[1]) < 0.04), None)
+            used = any(np.hypot(xy[0] - p[0], xy[1] - p[1]) < 0.02 for p in self.placed)
+            out.append({"name": name, "color": seen or ("placed" if used else None)})
+        return out
 
     def look_now(self):
         """The chat's 看桌面 while a task is open and the arm idle at park: one D455 look (the Observe skill), so the

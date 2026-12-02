@@ -80,7 +80,8 @@ def main(argv=None):
             print_sizes(quads, args.pose)
         (args.out / "trays.json").write_text(json.dumps(trays, indent=2) + "\n", encoding="utf-8")
         print(f"saved fixed tray corners {args.out / 'trays.json'}")
-    quads = json.loads(args.trays.read_text(encoding="utf-8"))["quads"] if args.trays else None
+    if not args.save_trays:
+        quads = json.loads(args.trays.read_text(encoding="utf-8"))["quads"] if args.trays else None
     result = locate(image, quads)
     result |= {"source": str(args.image) if args.image else f"D455 {args.serial} live", "captured_unix": time.time()}
     (args.out / "blocks.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

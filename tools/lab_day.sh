@@ -294,6 +294,7 @@ print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
       STT_ARGS=(--stt-model "${STT_MODEL:-small}" --stt-device "$dev")
     fi
     uv run "${STT[@]}" tools/chat_web.py --backend real ${LLM_URL:+--base-url "$LLM_URL"} ${LLM_MODEL:+--model "$LLM_MODEL"} \
+        --wrist-dev "${WRIST_DEV:-/dev/v4l/by-path/pci-0000:09:00.0-usb-0:1:1.0-video-index0}" ${WRIST_WB:+--wrist-wb "$WRIST_WB"} \
         "${STT_ARGS[@]}" "$@" ;;
   d455-moved)
     "$PY" tools/d455_moved.py --serial "$D455" --reference "$REFERENCE" "$@" ;;

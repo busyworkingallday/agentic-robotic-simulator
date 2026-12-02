@@ -38,6 +38,9 @@ def test_tracker_keeps_ids_and_takes_restocked_blocks():
     assert t.tray == [None]
     t.update([{"color": "red", "tray": "pink", "x": 0.30, "y": 0.2, "z_top": 0.03}])   # restocked elsewhere
     assert t.colors == ["red"] and t.tray == ["storage"] and abs(t.pos[0][0] - 0.30) < 1e-9
+    t.remove(0)                                      # taken off the gripper on site: the executor skips ID 0
+    t.update([{"color": "red", "tray": "pink", "x": 0.30, "y": 0.2, "z_top": 0.03}])   # a red restocked there
+    assert t.colors == ["red", "red"] and t.tray == [None, "storage"]
 
 
 def test_finals_order_on_the_real_adapter_delivers_asks_on_shortage_and_substitutes():
@@ -209,9 +212,12 @@ def test_keyboard_operation_moves_one_step_at_a_time_blocks_orders_and_ends_at_p
         h.cmd_jog_move(dx=20)
         st = idle()
     assert st["error"] is None and st["xyz_mm"][0] == 300
-    h.cmd_jog_move(dx=25)                       # beyond the fake reach: refused, the target stays
+    h.cmd_jog_move(dx=30)
     st = idle()
-    assert "到不了" in st["error"] and st["xyz_mm"][0] == 300
+    assert st["error"] is None and st["xyz_mm"][0] == 330
+    h.cmd_jog_move(dx=25)                       # beyond the fake reach (0.35 m): refused, the target stays
+    st = idle()
+    assert "到不了" in st["error"] and st["xyz_mm"][0] == 330
     h.cmd_jog_grip(open=False)
     assert idle()["grip_open"] is False
     h.cmd_jog_end()
@@ -300,3 +306,26 @@ def test_a_slot_placed_into_stays_taken_when_a_look_misses_its_block():
     starts = [tuple(round(v, 3) for v in e["xy"]) for e in s.task.ex.events
               if e["kind"] == "skill_start" and e["skill"] == "place"]
     assert len(starts) == 4 and len(set(starts)) == 4          # four deliveries, four different slots
+
+
+def test_an_out_of_reach_block_is_not_tried_and_the_question_says_so():
+    """12/02: a dark green 42 cm out was tried twice (IK 無解), then the question said the tray had none left."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    arm = FakeArm([{"color": "red", "x": 0.40, "y": 0.10}], seconds=0.01)      # REACH_M 0.35
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.question is not None)
+    q = s.task.ex.question
+    assert q["kind"] == "shortage" and q["out_of_reach"] == {"red": 1}
+    assert not [r for r in s.task.ex.results if r["skill"] == "pick"]
+    assert "夾不到的位置" in Words(load("configs/chat.yaml")["colors"]).question(q)
+    h.cmd_task_answer(id=q["id"], choice="wait")
+    time.sleep(0.05)
+    h.cmd_fake_scene("remove", "red")
+    h.cmd_fake_scene("add", "red", [0.24, 0.12])     # the operator moves it inside the line
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    assert s.task.ex.ledger.delivered == {"red": 1}
+    slots = h.cmd_task_state()["slots"]                 # the chat map's beige slots
+    assert slots[0] == {"name": "P1", "color": "red"} and all(x["color"] is None for x in slots[1:])

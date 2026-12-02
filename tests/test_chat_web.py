@@ -122,7 +122,7 @@ def test_http_page_send_and_events():
     try:
         page = urllib.request.urlopen(base + "/").read().decode()
         assert "SO-101 任務助理" in page and "/api/events" in page
-        assert json.loads(urllib.request.urlopen(base + "/api/info").read()) == {"stt": False, "stt_error": None}
+        assert json.loads(urllib.request.urlopen(base + "/api/info").read()) == {"stt": False, "stt_error": None, "wrist": False}
         req = urllib.request.Request(base + "/api/send", data=json.dumps({"text": "一顆紅色"}).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
         assert json.loads(urllib.request.urlopen(req).read()) == {"ok": True}

@@ -181,7 +181,8 @@ class WebChat:
         elif "storage_blocks" in st:
             sk = st.get("skill") or {}            # (an order's first look: keep the last map until it is done)
             scene = self._scene(st["storage_blocks"], st.get("pick_frame"), st.get("pan_xy"), st.get("placement"),
-                                sk.get("block") if sk.get("name") == "pick" else None, st.get("skipped_blocks"))
+                                sk.get("block") if sk.get("name") == "pick" else None, st.get("skipped_blocks"),
+                                st.get("slots"))
         if scene != self.scene:
             self.scene = scene
             self.put("scene", scene=scene)
@@ -191,10 +192,12 @@ class WebChat:
             self.put("question", text=card[0] if card else None, qid=card[1] if card else None,
                      quick=card[2] if card else [])
 
-    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None) -> dict:
+    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None, slots=None) -> dict:
         w = self.reporter.words
         blocks = list(blocks) + [dict(b, reachable=True, skipped=True) for b in skipped or []]
-        return {"blocks": blocks, "frame": frame, "pan": pan, "target": target,
+        slot_list = [dict(s, short=w.short(s["color"]) if s.get("color") not in (None, "placed") else "")
+                     for s in slots or []]
+        return {"blocks": blocks, "frame": frame, "pan": pan, "target": target, "slots": slot_list,
                 "placement": {w.color(c): n for c, n in (placement or {}).items() if n},
                 "names": {c: w.color(c) for c in {b["color"] for b in blocks}},
                 "short": {c: w.short(c) for c in {b["color"] for b in blocks}}}
@@ -406,7 +409,7 @@ class Stt:
                 return "".join(s.text for s in segs).strip()
 
 
-def handler(app_ref: dict, stt: Stt):
+def handler(app_ref: dict, stt: Stt, wrist=None):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -436,7 +439,11 @@ def handler(app_ref: dict, stt: Stt):
                 self.end_headers()
                 self.wfile.write(body)
             elif path == "/api/info":
-                self._json(200, {"stt": stt.available, "stt_error": stt.error})
+                self._json(200, {"stt": stt.available, "stt_error": stt.error, "wrist": wrist is not None})
+            elif path == "/api/wrist/status":
+                self._json(200, wrist.status() if wrist else {"connected": False, "reason": "這個後端沒有腕部相機"})
+            elif path == "/api/wrist.mjpg" and wrist is not None:
+                self._wrist()
             elif path == "/api/tools":
                 app = app_ref["app"]
                 self._json(200, {"tools": app.tools if app else []})
@@ -444,6 +451,32 @@ def handler(app_ref: dict, stt: Stt):
                 self._events()
             else:
                 self._json(404, {"error": "not found"})
+
+        def _wrist(self):
+            """The wrist camera as multipart MJPEG (an <img> shows it); ends when the page drops the image."""
+            frames = wrist.frames()
+            try:
+                first = next(frames)
+            except RuntimeError as e:
+                self._json(503, {"error": str(e)})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                jpg = first
+                while True:
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                     + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                    self.wfile.flush()
+                    jpg = next(frames)
+            except (BrokenPipeError, ConnectionResetError, RuntimeError, StopIteration):
+                pass
+            finally:
+                frames.close()
+                self.close_connection = True
 
         def _events(self):
             """Server-sent events: every message from Last-Event-ID (or 0) on; reloading the page replays all."""
@@ -537,6 +570,11 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
         app.connect()
         app.put("status", text=f"模擬器 {info['engine']}｜模型 {info['model']}（{info['model_server']}，暖機 {dt:.0f} 秒）")
         app.put("ready")
+        if a.backend == "real":          # the map from the start (12/02: empty until 看桌面 was pressed)
+            try:
+                app.lines(app._tool("look"))
+            except Exception as e:  # noqa: BLE001  (the arm is busy: the next look draws it)
+                app.lines([f"[系統] 還沒看桌面（{e}）。需要時說「看一下桌面」。"])
     except LINK_ERRORS as e:
         boot.put("fatal", text=f"連不上模擬器（{a.backend}）：{e}")
         return
@@ -556,6 +594,9 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--stt-model", default=None, help="faster-whisper model for voice input (e.g. small, medium)")
     ap.add_argument("--stt-device", default="cpu", help="cpu (default: keeps the GPU for the simulator) or cuda")
+    ap.add_argument("--wrist-dev", default=None, help="real arm: the wrist camera (v4l2 device) for the page's 腕部相機 view")
+    ap.add_argument("--wrist-wb", type=int, default=None,
+                    help="fixed white balance (K) of the wrist camera; default auto (a fixed 4600 K turned the desk cyan)")
     a = ap.parse_args(argv)
     os.chdir(ROOT)
     cfg = load(a.config)
@@ -566,7 +607,11 @@ def main(argv=None) -> int:
     app_ref = {"app": None, "boot": []}
     stop = threading.Event()
     threading.Thread(target=start, args=(a, cfg, app_ref, stop), daemon=True).start()
-    srv = ThreadingHTTPServer((a.host, a.port), handler(app_ref, Stt(a.stt_model, a.stt_device)))
+    wrist = None
+    if a.wrist_dev and a.backend == "real":
+        from agentic_sim.chat.wristcam import WristCam
+        wrist = WristCam(a.wrist_dev, wb=a.wrist_wb)
+    srv = ThreadingHTTPServer((a.host, a.port), handler(app_ref, Stt(a.stt_model, a.stt_device), wrist))
     srv.daemon_threads = True
     print(f"聊天頁面：http://{a.host}:{a.port}", flush=True)
     try:

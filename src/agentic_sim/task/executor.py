@@ -83,6 +83,8 @@ class TaskExecutor:
         self.pick_frame = {**DEFAULT_FRAME, **{k: v for k, v in (cfg.get("pick_ref") or {}).items()
                                                if k in DEFAULT_FRAME}}
         self.prefer_reachable = bool((cfg.get("pick_ref") or {}).get("prefer_reachable", False))
+        # opt-in (the real arm): out-of-reach blocks are not tried; the shortage question says they are out of reach
+        self.skip_unreachable = False
         # no_return (task.yaml, default false): delivered blocks are never taken back and a held block the order does
         # not need is delivered anyway or held until someone on site takes it; the chat reports, the user decides
         self.no_return = bool(cfg.get("no_return", False))
@@ -352,6 +354,8 @@ class TaskExecutor:
                     return
         for c in needed:
             av = self.available(c)
+            if av and self.skip_unreachable and not any(p["color"] == c for p in self.pins):
+                av = [x for x in av if self.reachable(self.block_xy(x))]
             if av:
                 if self.prefer_reachable:     # opt-in (task.yaml pick_ref.prefer_reachable): reachable blocks first
                     av.sort(key=lambda x: not self.reachable(self.block_xy(x)))
@@ -488,7 +492,19 @@ class TaskExecutor:
                " or ".join({"substitute": "substitute another colour (substitute <colour>)",
                             "reduce": "reduce the order (reduce)", "wait": "wait for more (wait)"}[o]
                            for o in options).capitalize() + "?")
-        self._ask("shortage", txt, options, delivered=delivered, missing=dict(needed), available=stock,
+        far = {}
+        if self.skip_unreachable:
+            for c in needed:
+                n = sum(not self.reachable(self.block_xy(b)) for b in self.available(c))
+                if n:
+                    far[c] = n
+        if far:
+            q_at = txt.rfind(". ") + 2                 # before the choices
+            txt = txt[:q_at] + "Out of reach: " + ", ".join(f"{n} {c}" for c, n in far.items()) + ". " + txt[q_at:]
+            kw = {"out_of_reach": far}
+        else:
+            kw = {}
+        self._ask("shortage", txt, options, delivered=delivered, missing=dict(needed), available=stock, **kw,
                   substitute_candidates=candidates, delivery_sequence=list(self.delivery_seq),
                   observation=None if self.inventory is None else self.inventory.get("n"))
 
