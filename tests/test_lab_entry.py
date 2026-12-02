@@ -290,6 +290,31 @@ def test_ctrl_c_while_reusing_records_nothing(fake, monkeypatch):
     assert L.owned == [] and [c for c in w.calls if c[1] == "down"] == []
 
 
+def test_repeated_ctrl_c_does_not_cut_cleanup_short(fake, monkeypatch):
+    """One Ctrl+C reaches lab.py more than once (the terminal signals the whole process group and `uv run` forwards it
+    again). The first ends the session; a repeat while the services are being stopped no longer aborts `down`, so the
+    model container is not left running. Real SIGINTs to this process, the handler lab.main installs."""
+    import signal
+    w = fake()
+    real = lab.Lab.run
+
+    def run(self, cmd, timeout=None, env=None):
+        if cmd[1] == "down":
+            os.kill(os.getpid(), signal.SIGINT)         # the repeat, while `down` runs
+        return real(self, cmd, timeout, env)
+    monkeypatch.setattr(lab.Lab, "run", run)
+    monkeypatch.setattr(lab.Lab, "chat", lambda self, url, name, typing=(): types.SimpleNamespace(poll=lambda: None))
+    monkeypatch.setattr(lab.time, "sleep", lambda s: os.kill(os.getpid(), signal.SIGINT))   # the first, in the loop
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        rc = lab.main(["--backend", "mujoco"])
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert rc == 0 and w.state == {"model": "none", "sim": "none"}
+    assert [c for c in w.calls if c[1] == "down"] == [("tools/mujoco_server.sh", "down"),
+                                                       ("docker/llamacpp/serve.sh", "down")]
+
+
 def _capture_options(monkeypatch):
     seen = []
 

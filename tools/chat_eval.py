@@ -9,6 +9,8 @@ agentic_sim.chat.scoring: correct (command / ask-back on the right topic / rejec
 mis-sent (wrong command, or a command where none was expected), missed, wrong ask-back, wrong kind of reply, and
 service / format / transport failures (a failure counts even when nothing was sent). Writes result.json (per case:
 model output, action, command, reply, verdict, latency) and prints the counts per group.
+A case may list earlier turns (`before`): they are said first, so the case is scored with that conversation as
+history (follow-ups such as 「深綠」 after 「幫我夾綠色」).
 """
 
 from __future__ import annotations
@@ -62,6 +64,9 @@ def main(argv=None) -> int:
             agent = ChatAgent(call, llm, cfg)
             if st.get("question"):            # a table case assumes the user is looking at the open question
                 agent.q_shown = st["question"]["id"]
+            for said in case.get("before", []):   # earlier turns of a conversation (history); only the last is scored
+                agent.handle(said)
+            sent.clear()
             t0 = time.monotonic()
             agent.handle(case["text"])
             rec = agent.transcript[-1]
@@ -72,7 +77,8 @@ def main(argv=None) -> int:
                             "verdict": v, "model_output": a_.get("model_output"), "error": a_.get("error"),
                             "sent": a_.get("sent", {}).get("cmd") and {"cmd": a_["sent"]["cmd"], **a_["sent"]["args"]},
                             "reply_kind": a_.get("reply"), "failure": a_.get("failure"),
-                            "reply": rec.get("replies"), "latency_s": round(time.monotonic() - t0, 3)})
+                            "reply": rec.get("replies"), "latency_s": round(time.monotonic() - t0, 3),
+                            "usage": a_.get("usage"), "before": case.get("before")})
             mark = "OK " if v.startswith("correct") else "NG "
             print(f"{mark}[{case['group']:<9}] {case['text']}  -> {v}" + ("" if v.startswith("correct") else
                   f"  {json.dumps(results[-1]['sent'] or results[-1]['reply'], ensure_ascii=False)}"), flush=True)

@@ -8,6 +8,12 @@
 #                                                                       # written); a resized window (fullscreen)
 #                                                                       # continues as a new segment
 set -euo pipefail
+# Started in the background from a script (`cmd &`), the shell inherits SIGINT as ignored and bash cannot trap an
+# ignored signal, so `kill -INT` did nothing and the video ran to max_seconds. Restart once with SIGINT at its default.
+if [ -z "${RECORD_WINDOW_SIGINT_RESET:-}" ] && env --default-signal=INT true 2>/dev/null; then
+  export RECORD_WINDOW_SIGINT_RESET=1
+  exec env --default-signal=INT "$0" "$@"
+fi
 MODE=${1:?shot|video}
 OUT=${2:?output path}
 MAX=${3:-600}

@@ -29,13 +29,16 @@ Each turn's record says what happened: sent, or a reply (ask / reject / info / e
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 
 from agentic_sim.chat.llm import ServiceError
-from agentic_sim.chat.intent import plan, schema, state_for_prompt, system_prompt
+from agentic_sim.chat.intent import asked_context, carry_pick_ref, plan, schema, state_for_prompt, system_prompt
 from agentic_sim.chat.zh import Words
 
+
+NOT_SEEN = re.compile(r"^(場景裡沒有|場景中沒有|備料盤裡已經沒有)")   # replies from the last look of the table
 
 class ChatAgent:
     def __init__(self, call, llm, cfg: dict, log=None, clock=time.time):
@@ -43,15 +46,23 @@ class ChatAgent:
         self.words = Words(cfg["colors"])
         self.palette = list(cfg["colors"])
         self.max_count = int(cfg.get("max_count", 8))
-        self.schema = schema(self.palette, self.max_count)
-        self.system = system_prompt(cfg["colors"], self.max_count)
+        pick = self.pick = bool(cfg.get("pick_by_position", False))   # order_pick: off = the measured schema
+        no_return = bool(cfg.get("no_return", False))      # hold / removed answers: off = the measured schema
+        self.free_chat = bool(cfg.get("free_chat", False))  # chat intent + tray counts: off = the measured prompt
+        self.keep_delivered = no_return                     # nothing is taken back: a new order adds to a done one
+        self.schema = schema(self.palette, self.max_count, pick, no_return, self.free_chat)
+        self.system = system_prompt(cfg["colors"], self.max_count, pick, no_return, self.free_chat)
         self.history: list = []
+        self.prev_text = ""        # the user's previous turn (a colour-only follow-up of a position pick)
+        self.asked = ""            # the user's words while the system asks back (intent.asked_context)
         self.transcript: list = []
         self.events_seen = 0
         self.session = uuid.uuid4().hex[:8]
         self.turn = 0
         self.q_shown = None        # id of the last question shown to the user (None: none shown yet)
         self.followup = None       # {"qid", "need"}: a follow-up for this question is on screen
+        self._last_progress = None
+        self.progress_reports = bool(cfg.get("progress_reports", True))   # skill_start -> [進度] lines
         self.need_choice = None    # question id whose disposal must be chosen again before parameters are accepted
         self.log = log or (lambda m: None)
         self.clock = clock
@@ -59,6 +70,16 @@ class ChatAgent:
     # ---- task state ------------------------------------------------------------------------------
     def state(self) -> dict:
         return self.call("task_state")
+
+    def _rescan(self) -> bool:
+        """A fresh look at the table before telling the user a colour is not there. The real arm knows the table only
+        from its last D455 look (12/02: blocks laid out after the server started; 「最左邊那顆藍色」 got 「場景裡沒有藍色
+        積木」 with two blues on the tray). Simulators have no scan command: False, the reply stands."""
+        try:
+            self.call("scan")
+        except Exception:  # noqa: BLE001
+            return False
+        return True
 
     @staticmethod
     def _key(st: dict):
@@ -83,7 +104,7 @@ class ChatAgent:
     def _ask_model(self, text: str, st: dict):
         msgs = [{"role": "system", "content": self.system},
                 *self.history[-2 * int(self.cfg.get("history_turns", 6)):],
-                {"role": "user", "content": f"目前狀態：{state_for_prompt(st, self.words)}\n使用者：{text}"}]
+                {"role": "user", "content": f"目前狀態：{state_for_prompt(st, self.words, self.free_chat)}\n使用者：{text}"}]
         return self.llm.complete(msgs, self.schema)
 
     def _send(self, cmd: str, args: dict, request_id: str) -> dict:
@@ -137,14 +158,16 @@ class ChatAgent:
                        else "模型的回覆無法使用，這句沒有送出，請再說一次。"]
                 break
             try:
-                act = plan(rep.data, st, self.words, self.max_count, text)
+                data = carry_pick_ref(rep.data, text, self.prev_text, self.words) if self.pick else rep.data
+                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered, self.asked)
             except (KeyError, TypeError, ValueError) as e:   # schema-valid but unusable output
                 rec["attempts"].append({"state": self._key(st), "model_output": rep.data, "failure": "format",
                                         "error": f"{type(e).__name__}: {e}"})
                 out = ["模型的回覆無法使用，這句沒有送出，請再說一次。"]
                 break
             a = {"state": self._key(st), "model": rep.model, "latency_s": round(rep.latency_s, 3),
-                 "model_output": rep.data, "action": act.kind, "intent": act.intent, "reply": act.reply}
+                 "model_output": rep.data, "action": act.kind, "intent": act.intent, "reply": act.reply,
+                 "usage": getattr(rep, "usage", None)}
             rec["attempts"].append(a)
             q = st.get("question")
             if act.intent == "answer" and q and shown != q["id"]:     # any answer path, follow-ups included
@@ -162,6 +185,11 @@ class ChatAgent:
                     a["action"], a["reply"], a["choice_needed"] = "say", "ask", q["id"]
                     out = [f"這句沒有送出。請先選擇這一題要怎麼處理：{self.words.question(q)}"]
                     break
+            if (act.kind == "say" and act.reply == "reject" and attempt == 0 and not st.get("active")
+                    and NOT_SEEN.match(act.text) and self._rescan()):
+                a["rescanned"] = True             # the last look is old (the real arm, 12/02): look again first
+                st = self.state()
+                continue
             if act.kind != "send":
                 if act.followup and q:
                     st2 = self.state()                     # the question may have changed while the model thought
@@ -209,6 +237,11 @@ class ChatAgent:
             out = [act.text]
             break
         rec["replies"] = out
+        last = rec["attempts"][-1] if rec["attempts"] else {}
+        if "action" in last:       # a turn the model failed on changes nothing: the user says it again
+            asked = not drop_context and last["action"] == "say" and last.get("reply") == "ask"
+            self.asked = asked_context(self.asked, text, last.get("intent"), " ".join(out), self.words) if asked else ""
+        self.prev_text = text
         self.transcript.append(rec)
         if drop_context:      # the answer was for a question that is no longer the one on screen: forget it
             rec["history_dropped"] = len(self.history) // 2
@@ -224,6 +257,12 @@ class ChatAgent:
         out = []
         for e in r.get("events", []):
             line = self.words.event(e)
+            if line is None and self.progress_reports:
+                p = self.words.progress(e)
+                line = f"[進度] {p}" if p and p != self._last_progress else None   # repeated looks: said once
+                self._last_progress = p or self._last_progress
+            elif line is not None:
+                self._last_progress = None
             if e["kind"] == "question":
                 self.q_shown = e["id"]
             self.transcript.append({"event": e["kind"], "i": e["i"], "t_sim": e["t"], "rev": e["rev"],

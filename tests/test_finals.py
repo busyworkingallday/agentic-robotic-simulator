@@ -28,7 +28,7 @@ from agentic_sim.task.runner import TaskRunner  # noqa: E402
 from agentic_sim.teleop.ee_target import load_controller  # noqa: E402
 from test_task import DT, FakeWorld  # noqa: E402
 
-LAB = load("configs/scenes/lab_20261120.yaml")
+LAB = load("configs/scenes/lab_20261125.yaml")
 
 
 class FinalsWorld(FakeWorld):
@@ -154,10 +154,23 @@ def test_finals_question_wording():
     words = Words(load("configs/chat.yaml")["colors"])
     q = {"qkind": "shortage", "id": 1, "options": ["substitute", "wait"], "substitute_candidates": ["yellow"],
          "delivery_sequence": ["blue", "red"], "missing": {"red": 1}}
-    assert words.question(q) == "一藍一紅已放好，還缺一紅。要改成黃的，還是等你補紅？（問題 1）"
+    assert words.question(q) == "一藍一紅已放好，還缺一紅。要換成黃的，還是等你補紅？（問題 1）"
     assert "看不清" in words.event({"kind": "observation_unclear", "reason": "x"})
 
 
 def test_resolve_rejects_repeated_roles():
     with pytest.raises(ValueError):
         resolve({"finals": {"roles": {"shortage": "red", "priority": "red", "substitute": "blue"}}})
+
+
+def test_chat_loads_the_experiment_of_the_finals_scene(monkeypatch):
+    """`tools/finals.py chat` starts tools/lab.py with the experiment whose scene is the finals scene (11/25 trays);
+    the old default lab_20261120 cannot place the four finals blocks in its storage tray."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("finals_tool", os.path.join(ROOT, "tools", "finals.py"))
+    finals_tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(finals_tool)
+    assert finals_tool.chat_experiment() == "lab_20261125"
+    monkeypatch.setattr(finals_tool, "SCENE", "configs/scenes/no_such_scene.yaml")
+    with pytest.raises(SystemExit, match="--lab --experiment"):
+        finals_tool.chat_experiment()

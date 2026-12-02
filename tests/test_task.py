@@ -75,8 +75,14 @@ class FakeWorld:
         self.attached = {}          # block -> offset from the EE
         self.t = 0.0
         self.q_prev = self.ctrl.state.q_cmd.copy()
-        self.runner = TaskRunner(self.ctrl, SCENE, lay.init_pos, colors, DT, log=lambda m: None, scenario=scenario)
+        self.runner = TaskRunner(self.ctrl, SCENE, lay.init_pos, colors, DT, log=lambda m: None, scenario=scenario,
+                                 world_ops=self)
         self.ex = self.runner.ex
+
+    def remove_block(self, b: int):
+        """As the MuJoCo session: the block leaves the scene (parked far from both trays)."""
+        self.attached.pop(b, None)
+        self.blocks[b] = np.array([-1.2, -0.6 + 0.06 * b, 0.4])
 
     def ee(self):
         return self.chain.ee_pose_mount(self.ctrl.state.q_cmd)[:3, 3].copy()
@@ -170,6 +176,26 @@ def _carry_red2_then_change(w):
     w.run(lambda w: w.ex.question is not None)
 
 
+def test_a_pick_after_a_dropped_block_opens_the_gripper_first():
+    """A block that slips out during the lift fails the pick with the gripper still closed. The next pick opens it
+    before going down (2026-12-01, MuJoCo: after one drop the five picks that followed all failed, closed fingers
+    pushing each block away)."""
+    w = FakeWorld(COLORS)
+    w.ex.order({"red": 2})
+    w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "pick" and w.ex.skill.phase == "lift")
+    b = w.ex.skill.params["block"]
+    del w.attached[b]                                   # slips out of the fingers, lands 5 cm away (clear of the others)
+    w.blocks[b] = np.array([w.blocks[b][0], w.blocks[b][1] - 0.05, w.floor_z(w.blocks[b])])
+    w.run(lambda w: any(e["kind"] == "dropped" for e in w.ex.events))
+    p = w.ctrl.p
+    assert w.ctrl.state.gripper < p.gripper_open - 1e-6       # the failed pick leaves it closed
+    w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "pick" and w.ex.skill.params["block"] != b
+          and w.ex.skill.phase == "descend")
+    assert w.ctrl.state.gripper >= p.gripper_open - 1e-6      # open before the descent onto the next block
+    w.run(lambda w: w.ex.state == "done" or w.ex.question is not None)
+    assert w.placed() == {"red": 2} and w.ex.question is None
+
+
 def test_holding_an_unneeded_block_stops_and_asks_then_returns_it():
     w = FakeWorld(COLORS)
     _carry_red2_then_change(w)
@@ -252,7 +278,8 @@ def test_shortage_reduce_and_wait():
 
 
 @pytest.mark.parametrize("name", ["change_between_picks", "change_during_descend", "hold_return", "hold_deliver",
-                                  "retrieve_over_delivery", "shortage_substitute"])
+                                  "retrieve_over_delivery", "shortage_substitute", "no_return_over_delivery",
+                                  "no_return_hold"])
 def test_scenarios_pass_in_the_fake_world(name):
     path = f"configs/tasks/{name}.yaml"
     w = FakeWorld(load(path)["blocks"], scenario=path)

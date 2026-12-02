@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 os.chdir(ROOT)
 
 from agentic_sim.chat.agent import ChatAgent  # noqa: E402
+from agentic_sim.chat.zh import report_line  # noqa: E402
 from agentic_sim.chat.llm import LLMError, OpenAICompatLLM  # noqa: E402
 from agentic_sim.config import load  # noqa: E402
 from agentic_sim.server.client import RemoteError, SimClient  # noqa: E402
@@ -86,7 +87,11 @@ def versions(llm, call) -> dict:
             out["model_server"] = f"llama.cpp {p.get('build_info', '?')}"
             out["model_file"] = os.path.basename(p.get("model_path", ""))
         except Exception:  # noqa: BLE001
-            out["model_server"] = "unknown"
+            try:   # Ollama
+                with urllib.request.urlopen(root + "/api/version", timeout=3) as r:
+                    out["model_server"] = "ollama " + json.loads(r.read())["version"]
+            except Exception:  # noqa: BLE001
+                out["model_server"] = "unknown"
     st = call("status")
     out["engine"] = st.get("backend")
     out["experiment"] = st.get("experiment")
@@ -110,12 +115,12 @@ class Repl:
     def connect(self):
         self.reporter.events_seen = self.poll("task_events").get("next", 0)   # later questions arrive as events
         for line in self.agent.show_open_question():                         # its event was before the cursor
-            self.say(f"[系統] {line}")
+            self.say(report_line(line))
         self.reporter.q_shown = self.copied = self.agent.q_shown
 
     def pump(self):
         for line in self.reporter.poll_reports():
-            self.say(f"[系統] {line}")
+            self.say(report_line(line))
         if self.reporter.q_shown != self.copied:          # printed above: the user has now seen it
             self.agent.q_shown = self.copied = self.reporter.q_shown
 
@@ -150,7 +155,7 @@ def run_script(agent: ChatAgent, call, spec: dict, out_dir: str, say) -> dict:
     def pump():
         nonlocal agent
         for line in agent.poll_reports():
-            say(f"[系統] {line}")
+            say(report_line(line))
             log.append({"t": round(time.monotonic() - t0, 3), "who": "system", "text": line})
         seen_events[:] = [r for r in agent.transcript if "event" in r]
 
@@ -178,7 +183,7 @@ def run_script(agent: ChatAgent, call, spec: dict, out_dir: str, say) -> dict:
             log.append({"t": round(time.monotonic() - t0, 3), "who": "system", "text": "reconnect"})
             agent.transcript.append({"reconnect": True, "events_from": agent.events_seen})
             for line in agent.show_open_question():
-                say(f"[系統] {line}")
+                say(report_line(line))
                 log.append({"t": round(time.monotonic() - t0, 3), "who": "system", "text": line})
         if "say" in turn:
             say(f"> {turn['say']}")
@@ -218,7 +223,7 @@ def run_script(agent: ChatAgent, call, spec: dict, out_dir: str, say) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--backend", choices=["isaac", "mujoco"], required=True)
+    ap.add_argument("--backend", choices=["isaac", "mujoco", "real"], required=True)
     ap.add_argument("--config", default="configs/chat.yaml")
     ap.add_argument("--load", action="store_true", help="(re)load the experiment first (fresh scene, no task)")
     ap.add_argument("--experiment", default="minimal_pick_place", help="experiment loaded by --load / --script")

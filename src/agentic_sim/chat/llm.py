@@ -6,6 +6,11 @@
 No third-party dependency (urllib). The model is asked for one JSON object; with structured_output 'json_schema' the
 server constrains the reply to the schema (vLLM structured outputs), otherwise the first JSON object in the reply is
 parsed. Either way the caller validates the result before acting on it.
+
+Ollama (http://127.0.0.1:11434/v1, e.g. --model qwen3.5:9b) ignores chat_template_kwargs: Qwen3.5 would think and use
+up max_tokens before any JSON. When the service answers Ollama's /api/version, thinking is turned off with
+reasoning_effort 'none' as well, and only the intent field of the schema is required (see complete()); requests to
+vLLM and llama.cpp stay as they were.
 """
 
 from __future__ import annotations
@@ -16,6 +21,8 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+
+OLLAMA_REQUIRED = ("intent",)    # the only top-level schema field Ollama is made to write (see complete())
 
 
 class LLMError(Exception):
@@ -32,6 +39,7 @@ class LLMReply:
     raw: str
     latency_s: float
     model: str
+    usage: dict | None = None        # {prompt_tokens, completion_tokens, tokens_per_s?} when the service reports them
 
 
 def first_json_object(text: str) -> dict:
@@ -71,6 +79,24 @@ class OpenAICompatLLM:
         self.model, self.api_key = model, api_key
         self.temperature, self.max_tokens, self.timeout_s = temperature, max_tokens, timeout_s
         self.enable_thinking, self.structured_output = enable_thinking, structured_output
+        self._ollama: bool | None = None     # is_ollama(), once the service has answered
+
+    @property
+    def root(self) -> str:
+        return self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+
+    def is_ollama(self) -> bool:
+        """The service is Ollama (GET /api/version answers with a version). Remembered once the service answered; not
+        reachable yet counts as no and is asked again on the next request."""
+        if self._ollama is None:
+            try:
+                with urllib.request.urlopen(self.root + "/api/version", timeout=3) as r:
+                    self._ollama = "version" in json.loads(r.read())
+            except (urllib.error.HTTPError, ValueError):
+                self._ollama = False                 # answered, but not Ollama (vLLM, llama.cpp: 404)
+            except (urllib.error.URLError, TimeoutError, OSError):
+                return False
+        return self._ollama
 
     @classmethod
     def from_cfg(cls, c: dict) -> "OpenAICompatLLM":
@@ -103,7 +129,14 @@ class OpenAICompatLLM:
                 "max_tokens": self.max_tokens}
         if self.enable_thinking is not None:
             body["chat_template_kwargs"] = {"enable_thinking": bool(self.enable_thinking)}
+            if not self.enable_thinking and self.is_ollama():
+                body["reasoning_effort"] = "none"    # Ollama's switch; it ignores chat_template_kwargs
         if schema is not None and self.structured_output == "json_schema":
+            if self.is_ollama():
+                # Ollama's grammar allows any amount of whitespace: a model that wants to close the object before a
+                # required field (「現在做到哪？」 -> {"intent": "status"}) pads with newlines until max_tokens. There
+                # only the intent is required; the caller reads the other fields with .get() and checks them as before.
+                schema = dict(schema, required=[k for k in schema.get("required", []) if k in OLLAMA_REQUIRED])
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "intent", "schema": schema, "strict": True}}
         t0 = time.monotonic()
@@ -113,7 +146,28 @@ class OpenAICompatLLM:
             text = out["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError):
             raise LLMError(f"unexpected response: {str(out)[:300]}") from None
-        return LLMReply(first_json_object(text), text, dt, out.get("model", self.model))
+        u, tm = out.get("usage") or {}, out.get("timings") or {}       # timings: llama.cpp only
+        usage = {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens"),
+                 "tokens_per_s": round(tm["predicted_per_second"], 1) if tm.get("predicted_per_second") else
+                 (round(u["completion_tokens"] / dt, 1) if u.get("completion_tokens") and dt > 0 else None)}
+        return LLMReply(first_json_object(text), text, dt, out.get("model", self.model), usage)
+
+    def context_size(self) -> int | None:
+        """The service's context window in tokens: llama.cpp /props n_ctx, vLLM's max_model_len, or the loaded model's
+        context_length in Ollama's /api/ps; None if unknown."""
+        def ollama_ctx(d):
+            return next(m["context_length"] for m in d["models"] if self.model in (m.get("name"), m.get("model")))
+
+        for url, get in ((self.root + "/props", lambda d: d["default_generation_settings"]["n_ctx"]),
+                         (self.base_url + "/models", lambda d: d["data"][0]["max_model_len"]),
+                         (self.root + "/api/ps", ollama_ctx)):
+            try:
+                with urllib.request.urlopen(url, timeout=3) as r:
+                    return int(get(json.loads(r.read())))
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError,
+                    StopIteration):
+                continue
+        return None
 
 
 class ReplayLLM:
