@@ -1,6 +1,6 @@
 # 狀態、可沿用資產與待確認事項
 
-更新：2026-11-22。
+更新：2026-12-02。
 
 ## 已完成
 
@@ -21,7 +21,16 @@
   - 驗收 12/12（三組角色 × 兩個 seed × 兩種回答），兩條聊天主秀也都通過。
   - 抓取為腳本技能，交付核對仍讀模擬真值；Isaac 本輪暫停。
   - 見 [finals-shortage.md](finals-shortage.md)。
-- 實機（2026-11-25，分支 `feat/real-teleop-record-replay`）：右臂停放位 ⇄ 起姿固定路線（不轉腕）、leader 自動交接、D455 方塊定位（固定盤角，托盤座標）、從停放位開始的取放示範採集 `tools/lab_day.sh grasp`（只收粉 → 米，米盤三格輪替）。11/25 試錄 5 筆、4 筆成功、30 Hz。資料格式與決賽策略見 [real-progress.md](real-progress.md)。
+- 實機（2026-11-25，原分支 `feat/real-teleop-record-replay`，已併入 `feat/real-task-server`）：右臂停放位 ⇄ 起姿固定路線（不轉腕）、leader 自動交接、D455 方塊定位（固定盤角，托盤座標）、從停放位開始的取放示範採集 `tools/lab_day.sh grasp`（只收粉 → 米，米盤三格輪替）。11/25 試錄 5 筆、4 筆成功、30 Hz。資料格式與決賽策略見 [real-progress.md](real-progress.md)。
+- 實機資料與 ACT（11/26–11/28）：LeRobot 轉檔與 ACT 訓練入口（[real-training.md](real-training.md)）、自動採集與失敗時人工接手的設計（[real-dagger.md](real-dagger.md)）。柴犬玩偶 ACT 在 MuJoCo 研究過：25 筆示範閉環 50/50（[plush.md](plush.md)）。
+- 實機整單（11/27 起，分支 `feat/real-task-server`，PR #27）：
+  - 實機任務伺服器講模擬端的 `task_*` 協定，聊天層和執行器的決策規則不改；另有模擬桌面，不接硬體也能跑完整流程。
+  - 方塊與玩偶都用程式夾取（11/30 決定），每次夾取記進成功率地圖；參數迭代方式見 [grasp-refine.md](grasp-refine.md)。
+  - 決賽演練（不經聊天）：11/30 23/25；12/01 相機重裝、重做 D455 位姿後 12/13，每顆約 28 秒。
+  - 玩偶：12/01 錄 21 筆示範，分出坐、斜、躺三種姿態，各有一組夾法；實拍辨識 14/14。12/02 換成參數版本 p2，上機待驗。
+  - 場地設定（`.claude/skills/rig-setup/SKILL.md`）：D455 位姿多起點擬合、托盤外框、4 顆方塊對準求補償 `CORR`；相機有沒有動看 ArUco 標記像素；D455 深度漂移逐幀以桌面校正。
+  - 聊天在實驗室這台接 Ollama 的 qwen3.5（PR #28），決賽語句表 63/65；語音辨識在 GPU 上每句約 0.2 秒。
+  - 見 [real-task.md](real-task.md)。
 - 既有實機工作區（尚未移入 main）：雙臂 SO-101 實機遙操作、相機串流、馬達校正、影像／狀態記錄、DAgger 接管與資料保存程式可運作。
 
 ## 可沿用與待補介面
@@ -41,9 +50,10 @@
 
 ## 預計實作
 
-1. 在實機整合分支試錄指定右臂，讀回雙相機、關節及夾爪。依[採集規劃](teleop-data-training.md)收三色雙向共 120 筆，再用實拍資料驗離線定位。
-2. 轉成可追溯的訓練資料，訓練單臂積木 ACT 並驗證抓前定位到局部抓取的交接。上機後再驗 DAgger 接管、再訓練與同條件比較。
-3. 將實測感知接入整單核對。同機 leader 操作模擬、controller、完整 real 後端與比賽場景配置另行整合。
+1. 實驗室上機：玩偶 p2 成功率地圖（整體 7 成以上才在決賽保留玩偶，否則改干擾色情境）、聊天加語音的完整下單。
+2. 比賽平台（Jetson Thor）：在練習場地照 rig-setup 重做場地設定，確認模型服務與語音。
+3. 決賽前收斂：演練、簡報素材；聊天頁的桌面預覽圖。
+4. 決賽後再考慮：ACT 取代程式夾取、DAgger 接管與再訓練比較。
 
 ## 待確認
 
@@ -58,7 +68,7 @@
 | 托盤尺寸 | 外形與擺位已由 D455 投影核對（與商品標示相差 1–3%）；盤緣高度、壁厚、盤底只有約略值，內底與圓角待量 |
 | Controller | 型號與映射 |
 | Control Flow | 預留擴充，不是 ACT 基線的必要條件；接入時再取得對應程式與權重 |
-| Agent 模型服務 | 聊天層的開發候選：Qwen3.5-9B，BF16（vLLM，`docker/vllm/serve.sh`）與 Q4_K_M（llama.cpp，`docker/llamacpp/serve.sh`）都可用，已在模擬端比較（見 [chat-layer.md](chat-layer.md)）。Q4 記憶體約 6 GiB；實機執行端與比賽平台待實測，語意比較還要補新語句 |
+| Agent 模型服務 | Qwen3.5-9B。模擬端比較過 BF16（vLLM）與 Q4_K_M（llama.cpp），見 [chat-layer.md](chat-layer.md)。實驗室實機執行端（2080 Ti）的 docker 沒有 GPU 執行環境，改用原生安裝的 Ollama（qwen3.5，Q4_K_M），`tools/lab_day.sh chat-web` 沒指定服務時自動使用；比賽平台待實測 |
 | Leader adapter 通訊方式 | 同程序直接讀取或本機程序間通訊，於實作議題決定 |
 | 關節增益與重力下垂 | Isaac（Workshop 增益）靜止下垂 3–12 mm，MuJoCo（Menagerie 增益）< 0.5 mm，兩者都不是實機值。Isaac 可選用單次 Z 補償；首輪 ACT 示範直接沿用現有實機設定，見 [cross-engine-comparison.md](cross-engine-comparison.md) |
 | 傾斜切換處的命令平滑度 | 共用控制器在開始／結束傾斜時關節命令會抖動（硬增益下 EE 最多約 9 mm）；等實機數據回來後一起處理，見 [cross-engine-comparison.md](cross-engine-comparison.md#觀察) |

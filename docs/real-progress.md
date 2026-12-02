@@ -1,6 +1,6 @@
 # 實機進度與採集決定（2026-11-25）
 
-接手前先讀本頁。實機工作在分支 `feat/real-teleop-record-replay`；設備與流程細節見 [real-teleop.md](real-teleop.md)。
+本頁記錄 11/25 的採集決定與當時狀態，之後沒有再更新。目前的實機流程與進度見 [real-task.md](real-task.md) 和 [status.md](status.md)。當時的分支 `feat/real-teleop-record-replay` 已併入 `feat/real-task-server`；設備與流程細節見 [real-teleop.md](real-teleop.md)。
 
 ## 目前狀態
 

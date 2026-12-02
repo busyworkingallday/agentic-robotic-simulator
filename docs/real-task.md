@@ -1,6 +1,6 @@
 # 實機整單：聊天 → 執行器 → SO-101
 
-分支 `feat/real-task-server`。內容是 `feat/real-teleop-record-replay`（實機）合併 `feat/chat-no-return`（Leo 的聊天四個分支）後，加上實機轉接層。
+分支 `feat/real-task-server`（PR #27）。內容是 `feat/real-teleop-record-replay`（實機）合併 `feat/chat-no-return`（Leo 的聊天四個分支）後，加上實機轉接層；之後併入了實機訓練、玩偶模擬與 PR #28（聊天接 Ollama）。換場地或換手臂時的設定步驟見 `.claude/skills/rig-setup/SKILL.md`。
 
 ## 做法
 
@@ -40,7 +40,7 @@
 **玩偶**：預設用程式夾頭（`docs/plush.md`），聊天進度顯示「用程式夾取」；給 `PLUSH_POLICY` 才改用 ACT。
 
 固定使用決賽設定：
-- 只從最近一次觀測選方塊；觀測都在停放位進行，手臂不會擋到畫面。
+- 只從最近一次觀測選方塊。第一次觀測在停放位；方塊之間改在起姿觀測（12/01 起，省去回停放位，每顆約省 8 秒），手臂在畫面裡的部分用深度遮掉。
 - 缺料時只問「改色或等補料」。
 - `no_return` 開啟。
 
@@ -62,13 +62,22 @@ tools/lab_day.sh chat-web
 
 | 位置 | 指令 | 備註 |
 |---|---|---|
-| 實驗室這台（2080 Ti） | `docker/llamacpp/serve.sh up`，然後 `Q4=1 tools/lab_day.sh chat-web` | Qwen3.5-9B Q4_K_M（llama.cpp），約 6 GB 顯存，延遲 P50 0.6 秒；舊語句表 141/144（BF16 144/144）。`lerobot` 要在 docker 群組 |
+| 實驗室這台（2080 Ti） | 原生安裝 Ollama 並 `ollama pull qwen3.5`，然後 `tools/lab_day.sh chat-web` | 沒設 `LLM_URL` 時自動接 Ollama（qwen3.5，9B Q4_K_M）。這台的 docker 沒有 GPU 執行環境，`docker/llamacpp/serve.sh` 起不來。延遲約 1.5–2 秒；決賽語句表 63/65（12/02） |
 | 5090 | 那台 `docker/vllm/serve.sh up`，這台 `LLM_URL=http://<5090>:8000/v1 tools/lab_day.sh chat-web` | BF16，舊語句表 144/144；vLLM 只聽 127.0.0.1，要改對外或用 SSH 通道 |
 | 比賽（Thor） | 練習場地驗證 | |
 
-數字來自 `docs/chat-layer.md`（5090 上的比較，11/19）。
+5090 的數字來自 `docs/chat-layer.md`（11/19）。
 
-## 驗證狀態（2026-11-27）
+**語音**：`chat-web` 預設用 faster-whisper 在 GPU 上辨識（`STT_MODEL` 預設 `small`，`none` 改用瀏覽器的辨識；`STT_DEVICE=cpu` 改用 CPU）。12/02 用合成中文語音測，每句約 0.2 秒（CPU 5.4 秒）。「夾」常被辨識成同音的「加」，模型當成追加，結果相同。
+
+## 驗證狀態（2026-12-02）
+
+- **決賽演練**（`tools/finals_drill.py`，不經聊天）：11/30 夾取 23/25；12/01 相機重裝、重做 D455 位姿後 12/13，每顆約 28 秒。
+- **聊天**：Ollama qwen3.5 跑 `tools/chat_eval.py`，決賽語句表 63/65、舊語句表 70/73。決賽語句表剩下兩句：「要黃藍深綠」判成 total（預期 set，這個狀態下結果相同）；「最左邊那顆紫色」反問而不是拒絕。
+- **模擬桌面**：聊天下單到執行器走通，玩偶「拿狗狗給我」從下單到放進米盤走通。
+- **待上機**：玩偶 p2 的成功率地圖；聊天加語音在實機上的完整下單。
+
+### 11/27 的狀態
 
 - **模擬桌面**：`tests/test_real_task.py` 共 4 項通過，涵蓋：
   - 方塊編號；
@@ -79,6 +88,8 @@ tools/lab_day.sh chat-web
 - **既有測試**：Leo 的聊天、執行器與協定測試共 112 項通過。
 - **尚未上機**：`RealArm` 的各段流程都已在其他工具上機驗證過，但串在一起還沒上機。
 - **尚未接 LLM 測試**：實驗室這台（2080 Ti）帳號沒有 docker 權限，起不了 vLLM。
+
+## 聊天與操作
 
 **聊天設定**：決賽用的聊天設定把 `pick_by_position`、`no_return`、`free_chat` 都打開，用 `--config` 傳給 `chat-web`。對話上的改動見 `docs/chat-layer.md`〈實機決賽的對話〉。待命時可以在伺服器終端按 `c`，也可以在聊天說「好了，繼續」或用工具「/繼續」。
 
@@ -112,22 +123,24 @@ tools/lab_day.sh chat-web
 
 ## 待辦
 
-- 實機第一次整單：S1 抓取，`STANDBY_AFTER=2`。
+- 玩偶 p2 上機：`LABEL=p2 tools/lab_day.sh grasp-map plush --count 12`，整體 7 成以上決賽才保留玩偶。
 - 聊天的「位置指定」（`pick_by_position`）在實機用 D455 座標，`pick_ref` 的上／左方向要依現場視角確認。
-- S3（座標條件 ACT）取代 S1 的抓取：`RealArm.pick` 換成政策推論。
-- 比賽現場在 Thor 上跑：RealSense、LeRobot、vLLM。
+- 聊天頁的桌面預覽圖。
+- 比賽現場在 Thor 上跑：RealSense、LeRobot、模型服務（Thor 上的 Qwen3.5）。
+- 決賽後再考慮：S3（座標條件 ACT）取代 S1 的抓取，`RealArm.pick` 換成政策推論。
 
-## 柴犬玩偶：方塊用程式夾、玩偶用 ACT 夾（11/28）
+## 柴犬玩偶（11/28；11/30 起改用程式夾取）
 
 決賽 demo 的一幕：同一個聊天下單，執行器依物件種類選技能。玩偶規格、夾法與擺位見 [`docs/plush.md`](plush.md)。
 
 - **D455**：`agentic_sim.real_plush` 用高度和底面尺寸找出玩偶。玩偶擺在粉盤近右角（11/28 決定），和桌上一樣算在「備料」裡。方塊離車身 5 cm 以上：D455 會丟掉玩偶旁 12 mm 內的方塊偵測，程式夾取的夾爪也要空間。
 - **聊天**：`configs/chat.yaml` 的 `plush`（柴犬、狗狗、玩偶、小熊…），下單方式和顏色一樣，回覆用「柴犬玩偶」。
-- **執行器**：玩偶的 pick 參數是 `method: act`，方塊是 `program`。玩偶放在米盤 P0（`configs/real_plush.json`），不在程式夾取區內也照樣接單。
-- **實機**：`PLUSH_POLICY=<…/pretrained_model> tools/lab_day.sh task-server`。沒有設定時，玩偶的訂單會以「沒有模型」失敗。ACT 迴圈在 `agentic_sim.real_policy`。
+- **執行器**：方塊和玩偶的 pick 都是 `method: program`。玩偶放在米盤 P0（`configs/real_plush.json`），不在程式夾取區內也照樣接單。
+- **實機**：`tools/lab_day.sh task-server` 預設用程式夾頭，夾法見 [`docs/plush.md`](plush.md)。給 `PLUSH_POLICY=<…/pretrained_model>` 才改用 ACT，迴圈在 `agentic_sim.real_policy`。
+- **聊天**：玩偶只有一隻，「拿狗狗給我」這類說法直接當一般下單，不走位置指定。
 - **假桌面**：`FAKE_TABLE=red,red,blue,yellow,plush tools/lab_day.sh task-server`。
 
-## 下一步：聊天裡的「收資料」技能（設計，11/27）
+## 聊天裡的「收資料」技能（設計，11/27，未實作）
 
 目標：在聊天頁說「開始自動收資料，五輪」或「我要手動示範」，由實機任務伺服器用它已開著的 follower 和 D455 執行。收資料和整單任務互斥，同時只能做一件。
 
