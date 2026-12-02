@@ -185,7 +185,7 @@ _DONE = rf"(?:我的手|我|手)?(?:把(?:手|{_OBJ}))?{_OBJ}?(?:已經|都)*(?:
 _GO = (rf"(?:請|那|你|手臂|現在)*(?:可以(?:繼續|開始|夾取|夾)+{_OBJ}?了?"
        rf"|(?:繼續|開始|夾取|夾|go)+{_OBJ}?[吧囉啦喔]?)")
 _SEP = r"[\s,.、。!~～]*"
-GO_NOW = re.compile(rf"{_SEP}(?:(?:{_YES}|{_DONE}){_SEP})*(?:{_GO}{_SEP})*", re.I)     # go on comes last
+GO_NOW = re.compile(rf"{_SEP}(?:(?:{_YES}|{_DONE}){_SEP})*(?:{_GO}{_SEP})?", re.I)     # go on: once, last
 ASKING = re.compile(r"嗎|了沒|[?？]|幾|多少")
 # a chat reply promising a motion: the chat never moves the arm, an order does
 PROMISE = re.compile(r"(好的|沒問題|馬上|立刻|正在|我來|我會|這就).{0,8}(夾|拿|放|送|搬|移|加快|放慢|減慢|轉|開|關|停|調)")

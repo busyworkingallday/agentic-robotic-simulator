@@ -843,13 +843,15 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
                          ("不能開始，我的手還在裡面", "clarify"), ("繼續待命", "clarify"), ("快好了", "status"),
                          ("還差一點就好了", "status"), ("好了再跟你說", "clarify"), ("弄好我會叫你", "clarify"),
                          ("我現在開始拿走積木了", "clarify"), ("可以開始了吧", "clarify"),
-                         ("現在開始把藍色拿走了", "clarify"), ("可以拿走了", "clarify")):      # 12/03: these sent task_continue; only a plain go-ahead does
+                         ("現在開始把藍色拿走了", "clarify"), ("可以拿走了", "clarify"),
+                         ("可以繼續夾吧", "clarify")):      # 12/03: these sent task_continue; only a plain go-ahead does
         a = plan(I(intent, reply="好的。"), wait, W, 8, said)
         assert a.kind == "say" and "待命" in a.text
     a = plan(I("stop"), wait, W, 8, "不能開始，我的手還在裡面")      # the model's stop is kept: how to stop the arm
     assert a.kind == "say" and "暫停" in a.text
     for said in ("可以了", "我好了"):        # 12/03, qwen3.5:9b said stop for these: a plain go-ahead still goes on
         assert plan(I("stop", reply="好的，我將停止操作。"), wait, W, 8, said).cmd == "task_continue"
+    assert plan(I("stop"), wait, W, 8, "可以繼續夾吧").kind == "say"
     a = plan(I("order_set", [("blue", 1), ("red", 0)]), wait, W, 8, "好了，再加一顆藍色，不要紅色")
     assert a.cmd == "task_order"                                        # 不要紅色 is an item, not "not yet"
     assert plan(I("status"), wait, W, 8, "現在完成幾顆了？").kind == "say"          # a question is answered
