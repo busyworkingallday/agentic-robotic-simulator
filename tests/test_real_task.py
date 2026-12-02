@@ -169,6 +169,19 @@ def test_task_state_before_an_order_with_an_empty_storage_tray():
     assert st["placement"] == {"blue": 1}
 
 
+def test_a_restarted_task_logs_to_its_own_file(tmp_path):
+    """Thor 12/01: the chat page's restart opened the same event log for writing and the round before it was lost."""
+    arm = FakeArm([{"color": "blue", "x": 0.21, "y": 0.065}], seconds=0.01)
+    s = RealSession(arm, log=lambda *a: None, event_log=str(tmp_path / "real-1.jsonl"))
+    s.start_task()
+    s.task.ex.emit("round_time", seconds=1.0)
+    s.stop_task()
+    first = (tmp_path / "real-1.jsonl").read_text()
+    s.start_task()
+    s.stop_task()
+    assert first and (tmp_path / "real-1.jsonl").read_text() == first and (tmp_path / "real-1-2.jsonl").exists()
+
+
 def test_the_standby_counts_the_deliveries_of_this_round():
     """11/30: one yellow done, then 「兩藍一紅」: the standby came after its first blue (the yellow was counted)."""
     arm = FakeArm(FINALS, seconds=0.01)

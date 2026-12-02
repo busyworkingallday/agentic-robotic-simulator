@@ -50,6 +50,9 @@ from agentic_sim.server.core import SimServer  # noqa: E402
 HZ = 30
 RETRY_OUT_MM = 10.0     # a retry grasps this much further from the base per earlier miss here (11/27: the misses
 RETRY_NEAR_M = 0.03     # closed 15-25 mm short, in front of the block); "here": within this of a missed target
+SEEN_KEYS = ("state", "height_mm", "size_mm", "top_size_mm", "top_xy", "yaw", "top_yaw", "head", "parts", "tram_yaw")
+PLUSH_UNSURE_PCT = 4.0  # plush: a gripper reading under held_pct + this is checked on the D455 at the lift (12/02: held
+                        # at 9.9 % in the dog's neck, released as a miss; an empty close reads 8.6-8.7 %)
 
 
 class ServerTerminal:
@@ -207,30 +210,33 @@ class RealArm:
         k = float(info.get("depth_scale", 1.0))
         if abs(k - 1.0) > 0.03:   # the drift is corrected against the table; a large one is worth a look
             print(f"（D455 深度漂移 {(k - 1) * 100:+.1f}%，已依桌面校正；相機有沒有移動看 d455-restore 的標記比對）", flush=True)
-        if arm:
-            self._save_look(bgr, depth, arm, blocks, occluded)
+        self.last_look = self._save_look(bgr, depth, arm, blocks, occluded)
         return blocks, not occluded, "托盤上方有手或手臂" if occluded else ""
 
-    def _save_look(self, bgr, depth, arm, blocks, occluded):
-        """A look from the start pose kept for checking: outputs/looks/<run>/look-HHMMSS.png (the arm mask in red,
-        the detections in green) and .npz (colour + aligned depth, the arm segments)."""
+    def _save_look(self, bgr, depth, arm, blocks, occluded) -> str:
+        """Every look kept, so a failed grasp can be replayed offline (the grasp-refine skill): outputs/looks/<run>/
+        look-HHMMSS.png (the arm mask in red, the detections in green) and .npz (colour + aligned depth, the arm
+        segments; none at park). Returns the .npz path relative to the repo, as the grasp trials log it."""
         import cv2
         from agentic_sim.real_plush import arm_mask
         out = ROOT / "outputs/looks" / Path(self.args.events).stem
         out.mkdir(parents=True, exist_ok=True)
         stem = out / f"look-{time.strftime('%H%M%S')}"
-        mask = arm_mask(depth, self.cam, arm)
         img = bgr.copy()
-        img[mask] = (0.5 * img[mask] + [0, 0, 127]).astype(np.uint8)
+        if arm:
+            mask = arm_mask(depth, self.cam, arm)
+            img[mask] = (0.5 * img[mask] + [0, 0, 127]).astype(np.uint8)
         for b in blocks:
             u, v = self.cam.project([[b["x"], b["y"], b.get("z_top", 0.03)]])[0].astype(int)
             cv2.circle(img, (int(u), int(v)), 6, (0, 255, 0), 2)
             cv2.putText(img, f"{b['color']} {b.get('tray', '')}", (int(u) + 8, int(v)), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
                         (0, 255, 0), 1)
-        cv2.putText(img, f"start-pose look: {len(blocks)} blocks" + ("  OCCLUDED" if occluded else ""), (8, 18),
+        cv2.putText(img, f"{'start-pose' if arm else 'park'} look: {len(blocks)} blocks" + ("  OCCLUDED" if occluded else ""), (8, 18),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
         cv2.imwrite(str(stem) + ".png", img)
-        np.savez_compressed(str(stem) + ".npz", bgr=bgr, depth=depth, arm=np.array([[*a, *b, r] for a, b, r in arm]))
+        np.savez_compressed(str(stem) + ".npz", bgr=bgr, depth=depth,
+                            arm=np.array([[*a, *b, r] for a, b, r in (arm or [])]).reshape(-1, 7))
+        return str(Path(str(stem) + ".npz").relative_to(ROOT))
 
     def pick(self, block, phase=None, trial=None):
         """One grasp, logged as a trial (agentic_sim.grasp_trials; trial: extras such as the grasp-map cell)."""
@@ -253,7 +259,10 @@ class RealArm:
                              "method": self.plush_method if plush else "program",
                              "source": (trial or {}).get("source", "task-server"),
                              **{k: v for k, v in (trial or {}).items() if k != "source"},
-                             **{k: info[k] for k in ("plan", "outward_mm") if k in info}}, self.args.trial_log)
+                             **{k: info[k] for k in ("plan", "outward_mm", "held_by") if k in info},
+                             **({"look": self.last_look} if getattr(self, "last_look", None) else {}),
+                             **({"seen": {k: info["at"][k] for k in SEEN_KEYS if k in info["at"]}}
+                                if plush and isinstance(info.get("at"), dict) else {})}, self.args.trial_log)
         info.pop("at", None)
         return ok, info
 
@@ -299,12 +308,36 @@ class RealArm:
         held, err = self.eps.grasp_plush(plan)
         self.where = "lift"
         self.plush_grasp_z = plan["xyz"][2]
-        if err or held is None or held < plan["held_pct"]:
+        ok = not err and held is not None and held >= plan["held_pct"]
+        if not err and held is not None and held < plan["held_pct"] + PLUSH_UNSURE_PCT:
+            # a squeezed soft toy reads 9.9-11 %, an empty close 8.6-8.7 % (12/02): the D455 decides
+            phase and phase("check")
+            still = self._plush_on_table(det)
+            if still is not None:
+                ok, info["held_by"] = not still, "d455"
+        if not ok:
             phase and phase("retreat")
             self.placer.set_grip(OPEN_PCT, "張開")
             self.rest(open_gripper=True)
             return False, info | {"reason": err or "missed", "gripper_pct": held}
         return True, info | {"gripper_pct": round(float(held), 1)}
+
+    def _plush_on_table(self, det, near_m=0.04):
+        """At the lift: is the plush still on the table where it was taken (a miss)? The arm and what hangs in the
+        gripper are left out by the arm segments; a held plush is not on the table. None when the D455 gives nothing."""
+        from agentic_sim.real_d455 import open_aligned
+        from agentic_sim.real_plush import scene
+        arm = self.model.segments(self.driver.read())
+        try:
+            read, _, stop = open_aligned(self.args.serial)
+            try:
+                bgr, depth = read()
+            finally:
+                stop()
+        except RuntimeError:
+            return None
+        plushes = scene(bgr, depth, self.cam, self.quads, arm=arm)[1]
+        return any(math.hypot(p["x"] - det["x"], p["y"] - det["y"]) <= near_m for p in plushes)
 
     def put_back(self, phase=None):
         """Holding at the lift (a grasp-map trial): put it down where it was taken, open, home."""
