@@ -155,6 +155,8 @@ def test_finals_question_wording():
     q = {"qkind": "shortage", "id": 1, "options": ["substitute", "wait"], "substitute_candidates": ["yellow"],
          "delivery_sequence": ["blue", "red"], "missing": {"red": 1}}
     assert words.question(q) == "一藍一紅已放好，還缺一紅。要換成黃的，還是等你補紅？（問題 1）"
+    q2 = dict(q, delivery_sequence=["blue", "blue"], missing={"blue": 1}, substitute_candidates=["red"])
+    assert words.question(q2) == "兩藍已放好，還缺一藍。要換成紅的，還是等你補藍？（問題 1）"   # not 一藍一藍
     assert "看不清" in words.event({"kind": "observation_unclear", "reason": "x"})
 
 

@@ -171,6 +171,13 @@ WHOLE_ORDER = re.compile(r"總共|全部|只要|都要|其他|其餘|保留|不�
 CHANGE_TO = re.compile(rf"(^|[^{COLOR_CHARS}色的])改成\s*[{NUM_CHARS}]")
 # At the finals standby (real arm, STANDBY_AFTER) these words go on, whatever intent the model picked (not an order)
 CONTINUE = re.compile(r"繼續|好了|好囉|可以了|[拿取]走了|處理[好完]|弄好|開始|夾取|完成|ok|OK|go")
+# ... unless the sentence says not yet (12/03: 「先不要繼續」「等一下，我還沒處理好」 sent task_continue while a hand
+# was in the tray). Any negation counts (「不能開始」「尚未完成」「沒處理好」): a missed "go on" is said again, a missed
+# "not yet" moves the arm. 「不要紅色」 is an order item and 「沒問題」 is a yes. A question (「好了嗎？」
+# 「現在完成幾顆了？」) goes to the model's intent.
+NOT_YET = re.compile(r"不|沒|未|別(?!的)|勿|慢著|暫停|等|稍後|待會|晚點|之後|再(?:繼續|開始|夾)")   # 「等我處理好了再繼續」
+NOT_AN_ITEM = re.compile(rf"(不要|不用|不拿)(?=[{COLOR_CHARS}])|沒問題")
+ASKING = re.compile(r"嗎|了沒|[?？]|幾|多少")
 # a chat reply promising a motion: the chat never moves the arm, an order does
 PROMISE = re.compile(r"(好的|沒問題|馬上|立刻|正在|我來|我會|這就).{0,8}(夾|拿|放|送|搬|移|加快|放慢|減慢|轉|開|關|停|調)")
 # a reply claiming a look the program did not take (「我重新確認桌面」): only the 看桌面 tool looks
@@ -364,7 +371,11 @@ def ambiguity(text: str, intent: dict, st: dict, words, context: str = "") -> st
     # colours the user actually said (not the model's items: it may have filled the others in by guessing)
     named = said_colors(text, words)
     others = [c for c, n in target.items() if n > 0 and c not in named]
-    if CHANGE_TO.search(text) and others and not WHOLE_ORDER.search(text) and not WHOLE_SET.search(text):
+    m = CHANGE_TO.search(text)
+    # 「把藍色的數量改成一」: the colour said before 改成 and none after it is that colour's count, as 「藍色改成一顆」
+    one_colour = bool(m and intent.get("intent") == "order_set" and said_colors(text[:m.start()], words)
+                      and not said_colors(text[m.end():], words))
+    if m and not one_colour and others and not WHOLE_ORDER.search(text) and not WHOLE_SET.search(text):
         keep = "、".join(words.color(c) for c in others)
         return f"原本的{keep}{KEEP_Q}請說「保留{keep}」或「只要…」。"
     if guessed_colors(text, intent, st, words, context):
@@ -407,9 +418,12 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     if k not in INTENTS:
         return Action("say", "抱歉，我沒有理解，請換個說法。", intent=str(k), reply="error")
     # 「繼續夾藍色」 at the standby goes on (it is not 「再加一顆」): only a count / 再 / 加 makes it an order
-    if st.get("waiting_operator") and CONTINUE.search(text) and \
+    if st.get("waiting_operator") and CONTINUE.search(text) and k != "stop" and \
             (not k.startswith("order") or not said_colors(text, words) or not MORE.search(text)):
-        return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
+        if NOT_YET.search(NOT_AN_ITEM.sub("", text)):
+            return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
+        if not ASKING.search(text):
+            return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
     if tray:       # target = the tray, plus what is in the hand, being set down, or delivered (so the need is the tray)
@@ -562,8 +576,9 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     if k == "status":
         return info(words.status(st))
     if k == "stop":
-        return info("聊天不負責停止手臂。要立刻停下請按模擬器面板的 Pause（或 P 鍵），"
-                    "要結束任務請執行 tools/task.py stop。")
+        return info("聊天不負責停止手臂。要立刻停下，請按聊天頁上方的暫停按鈕（模擬器也可以按面板的 Pause 或 P 鍵，"
+                    "實機可以在伺服器終端按 Esc）。要結束任務：模擬器執行 tools/task.py stop，"
+                    "實機用聊天頁的「結束並停放」。")
     if k == "clarify":
         return ask(reply or "可以再說清楚一點嗎？")
     if k == "chat":

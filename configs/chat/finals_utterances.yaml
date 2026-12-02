@@ -363,7 +363,7 @@ cases:
   expect: send
   command:
     cmd: task_order
-    mode: set
+    mode: add
     counts:
       yellow: 1
       blue: 1
@@ -374,7 +374,7 @@ cases:
   expect: send
   command:
     cmd: task_order
-    mode: set
+    mode: add
     counts:
       red: 1
 - group: order
@@ -499,6 +499,22 @@ cases:
   text: 繼續夾
   expect: send
   command: *id007
+- group: standby
+  preset: standby
+  text: 先不要繼續
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 等一下，我還沒處理好
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 還沒好，不要開始
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 現在完成幾顆了？
+  expect: status
 - group: standby
   preset: standby
   text: 再加一顆紅色
@@ -704,7 +720,7 @@ cases:
   - 幫我夾綠色
   command:
     cmd: task_order
-    mode: set
+    mode: add
     counts:
       dark_green: 1
 - group: multi

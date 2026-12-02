@@ -57,7 +57,8 @@ class Words:
             return f"放置盤沒有空位放手上的{self.item(q['color'])}。要放回原位，還是放到其他位置？（問題 {q['id']}）"
         cands = q.get("substitute_candidates") or []
         if k == "shortage" and set(q.get("options", [])) == {"substitute", "wait"} and len(cands) == 1:
-            done = "".join(NUM.get(1, "一") + self.short(c) for c in q.get("delivery_sequence") or [])
+            seq = q.get("delivery_sequence") or []        # in the order of each colour's first delivery
+            done = "".join(f"{NUM.get(seq.count(c), seq.count(c))}{self.short(c)}" for c in dict.fromkeys(seq))
             missing = "、".join(f"{NUM.get(n, n)}{self.short(c)}" for c, n in (q.get("missing") or {}).items())
             refill = "、".join(self.short(c) for c in (q.get("missing") or {}))
             head = f"{done}已放好，" if done else ""

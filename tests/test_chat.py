@@ -267,6 +267,7 @@ def test_ambiguity_guard():
     assert a.kind == "say" and "保留" in a.text
     assert plan(I("order_add", [("blue", 2)]), st, W, 8, "再來幾顆藍色").kind == "say"
     assert plan(I("order_set", [("blue", 3)]), st, W, 8, "藍色改成三顆").kind == "send"      # colour named first
+    assert plan(I("order_set", [("blue", 1)]), st, W, 8, "把藍色的數量改成一").kind == "send"   # ... not right before 改成
     assert plan(I("order_total", [("red", 1), ("blue", 2)]), st, W, 8, "全部改成一顆紅色兩顆藍色").kind == "send"
     assert plan(I("order_total", [("blue", 2)]), dict(ST, ledger=dict(ST["ledger"], target={})), W, 8,
                 "改成兩藍").kind == "send"                                              # nothing else in the order
@@ -834,6 +835,16 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     assert plan(I("order_add", [("red", 1)]), wait, W, 8, "好了，再加一顆紅色").cmd == "task_order"
     assert plan(I("order_add", [("blue", 1)]), wait, W, 8, "繼續夾藍色").cmd == "task_continue"   # 11/30: not +1
     assert plan(I("order_set", [("blue", 1)]), wait, W, 8, "好了，繼續").cmd == "task_continue"   # no colour said
+    for said, intent in (("先不要繼續", "clarify"), ("等一下，我還沒處理好", "clarify"), ("還沒好，不要開始", "reject"),
+                         ("尚未完成，請保持待命", "clarify"), ("沒處理好", "status"),
+                         ("等我處理好了再繼續", "clarify"), ("等我把手拿走了再開始", "clarify")):
+        a = plan(I(intent, reply="好的。"), wait, W, 8, said)        # 12/03: these sent task_continue
+        assert a.kind == "say" and "待命" in a.text
+    assert plan(I("stop"), wait, W, 8, "不能開始，我的手還在裡面").kind == "say"      # the model's stop is kept
+    a = plan(I("order_set", [("blue", 1), ("red", 0)]), wait, W, 8, "好了，再加一顆藍色，不要紅色")
+    assert a.cmd == "task_order"                                        # 不要紅色 is an item, not "not yet"
+    assert plan(I("status"), wait, W, 8, "現在完成幾顆了？").kind == "say"          # a question is answered
+    assert plan(I("status"), wait, W, 8, "好了嗎？").kind == "say"
     a = plan(I("reject", reply="無法直接控制機械臂，請使用「order_total」下單。"), DONE, W, 8)
     assert a.kind == "say" and "order_" not in a.text
     assert plan(I("clarify", reply="是指深綠色（dark_green）嗎？"), DONE, W, 8).text == "是指深綠色嗎？"
