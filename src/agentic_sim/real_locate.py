@@ -163,13 +163,53 @@ def locate(image, quads=None):
             "tray_source": "fixed reference quads" if quads else "detected in this frame"}
 
 
-def reference_quads(image, require=tuple(TRAYS)):
-    """Tray corners from a clean frame (no hands or arm over the trays), to reuse for the whole session."""
+def reference_quads(image, require=tuple(TRAYS), outer=False):
+    """Tray corners from a clean frame (no hands or arm over the trays), to reuse for the whole session.
+    outer: refit each frame on the tray's outer rim (outer_quad); the colour frame alone can sit on the floor edge."""
     result = locate(image)
     missing = [t for t in require if t not in result["trays"]]
     if missing or any(result["trays"][t]["clipped"] for t in require):
         raise ValueError("; ".join(result["warnings"]) or f"trays missing: {missing}")
-    return {tray: info["quad_px"] for tray, info in result["trays"].items()}
+    quads = {tray: info["quad_px"] for tray, info in result["trays"].items()}
+    return {t: outer_quad(image, t, q).round(1).tolist() for t, q in quads.items()} if outer else quads
+
+
+# Rim colour: wider than color_masks (the sloped rim is shaded and less saturated than the floor)
+RIM = {"pink": lambda h, s, v: ((h >= 150) | (h <= 5)) & (s >= 30) & (v >= 100),
+       "beige": lambda h, s, v: (h >= 8) & (h <= 35) & (s >= 18) & (v >= 90)}
+
+
+def outer_quad(image, tray, seed, grow_px=20, middle=0.6):
+    """Tray corners on the outer rim (12/01: the colour frame sat on the floor edge, 20-35 mm small; the practice
+    field's frame on the outer rim matched the registered sizes): the rim-coloured pixels inside the seed frame grown
+    by grow_px, largest part; per side a line through the outermost pixels of the middle share; corners = the side
+    intersections, in the seed's order (bottom-right, top-right, top-left, bottom-left)."""
+    h, s, v = _hsv(image)
+    roi = np.zeros(h.shape, np.uint8)
+    cv2.fillConvexPoly(roi, cv2.convexHull(np.asarray(seed, np.float32).astype(np.int32)), 1)
+    roi = cv2.dilate(roi, np.ones((2 * grow_px + 1, 2 * grow_px + 1), np.uint8)) > 0
+    m = cv2.morphologyEx((RIM[tray](h, s, v) & roi).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    part = _largest(m)
+    if part is None:
+        raise ValueError(f"{tray}: no rim-coloured pixels around the frame")
+    m = cv2.morphologyEx(part.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    ys, xs = np.nonzero(m)
+    top, bot, lef, rig = ys.min(), ys.max(), xs.min(), xs.max()
+    cut = (1 - middle) / 2
+    rows = np.arange(int(top + cut * (bot - top)), int(bot - cut * (bot - top)))
+    cols = np.arange(int(lef + cut * (rig - lef)), int(rig - cut * (rig - lef)))
+    rows, cols = [r for r in rows if m[r].any()], [c for c in cols if m[:, c].any()]
+    side = {"L": [[np.nonzero(m[r])[0].min(), r] for r in rows], "R": [[np.nonzero(m[r])[0].max(), r] for r in rows],
+            "T": [[c, np.nonzero(m[:, c])[0].min()] for c in cols], "B": [[c, np.nonzero(m[:, c])[0].max()] for c in cols]}
+    lines = {}
+    for k, pts in side.items():
+        vx, vy, x0, y0 = cv2.fitLine(np.array(pts, np.float32), cv2.DIST_HUBER, 0, .01, .01).ravel()
+        lines[k] = (np.array([x0, y0]), np.array([vx, vy]))
+
+    def meet(a, b):
+        return a[0] + np.linalg.solve(np.array([a[1], -b[1]]).T, b[0] - a[0])[0] * a[1]
+    return np.array([meet(lines["B"], lines["R"]), meet(lines["R"], lines["T"]),
+                     meet(lines["T"], lines["L"]), meet(lines["L"], lines["B"])], np.float32)
 
 
 def draw(image, result):

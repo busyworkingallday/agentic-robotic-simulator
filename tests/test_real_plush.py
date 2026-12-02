@@ -135,24 +135,32 @@ def test_grasp_plan_closes_across_the_head_from_the_base_side():
     assert abs(d @ [math.cos(r), math.sin(r)] - 0.010) < 1e-9 and abs(d @ [-math.sin(r), math.cos(r)] + 0.005) < 1e-9
 
 
+P1_STATES = {"sitting": {"radial_mm": -10.0, "tangential_mm": 0.0, "below_top_mm": 23.0, "open_pct": 37.0},
+             "tilted": {"radial_mm": 5.0, "tangential_mm": -7.0, "below_top_mm": 14.0, "open_pct": 37.0},
+             "side": {"radial_mm": -4.0, "tangential_mm": 0.0, "side_z_mm": {"dog": 36.0, "tram": 48.0},
+                      "side_near_margin_mm": 25.0, "open_pct": 37.0}}
+
+
 def test_the_grasp_follows_the_resting_state_and_on_its_side_takes_the_part_nearer_the_arm():
     """p1 (12/01 demonstrations): sitting -> the head; tilted -> the tram's top end, shallower; side -> the dog,
-    unless it lies more than side_near_margin_mm farther out than the tram, at its own height over the table."""
-    g = rp.grasp_params()
+    unless it lies more than side_near_margin_mm farther out than the tram, at its own height over the table.
+    p2 (the config since 12/02, MuJoCo): on its side always the tram."""
+    g = rp.grasp_params() | {"states": P1_STATES}
     sit = rp.grasp_plan({"x": 0.25, "y": 0.10, "z_top": 0.095, "height_mm": 95.0, "head": [0.25, 0.10],
-                         "state": "sitting"}, (0.0, 0.0))
+                         "state": "sitting"}, (0.0, 0.0), g)
     tilt = rp.grasp_plan({"x": 0.25, "y": 0.10, "z_top": 0.090, "height_mm": 90.0, "head": [0.25, 0.10],
-                          "state": "tilted"}, (0.0, 0.0))
-    assert sit["state"] == "sitting" and math.isclose(sit["xyz"][2], 0.095 - g["states"]["sitting"]["below_top_mm"] / 1000)
-    assert math.isclose(tilt["xyz"][2], 0.090 - g["states"]["tilted"]["below_top_mm"] / 1000)
+                          "state": "tilted"}, (0.0, 0.0), g)
+    assert sit["state"] == "sitting" and math.isclose(sit["xyz"][2], 0.095 - P1_STATES["sitting"]["below_top_mm"] / 1000)
+    assert math.isclose(tilt["xyz"][2], 0.090 - P1_STATES["tilted"]["below_top_mm"] / 1000)
     side = {"x": 0.26, "y": 0.10, "z_top": 0.064, "height_mm": 64.0, "head": [0.26, 0.10], "state": "side"}
-    near_dog = rp.grasp_plan(side | {"parts": {"dog": [0.25, 0.10], "tram": [0.27, 0.10]}}, (0.0, 0.0))
-    far_dog = rp.grasp_plan(side | {"parts": {"dog": [0.30, 0.10], "tram": [0.25, 0.10]}}, (0.0, 0.0))
+    near = side | {"parts": {"dog": [0.25, 0.10], "tram": [0.27, 0.10]}}
+    near_dog = rp.grasp_plan(near, (0.0, 0.0), g)
+    far_dog = rp.grasp_plan(side | {"parts": {"dog": [0.30, 0.10], "tram": [0.25, 0.10]}}, (0.0, 0.0), g)
     assert near_dog["part"] == "dog" and far_dog["part"] == "tram"
-    assert math.isclose(near_dog["xyz"][2], g["states"]["side"]["side_z_mm"]["dog"] / 1000, abs_tol=1e-9)
-    assert math.isclose(far_dog["xyz"][2], g["states"]["side"]["side_z_mm"]["tram"] / 1000, abs_tol=1e-9)
+    assert math.isclose(near_dog["xyz"][2], 0.036, abs_tol=1e-9) and math.isclose(far_dog["xyz"][2], 0.048, abs_tol=1e-9)
     assert abs(math.hypot(far_dog["xyz"][0] - 0.25, far_dog["xyz"][1] - 0.10) - 0.004) < 1e-3   # radial -4 mm
     assert {sit["open_pct"], tilt["open_pct"], near_dog["open_pct"]} == {37.0}
+    assert rp.grasp_plan(near, (0.0, 0.0))["part"] == "tram"
 
 
 def test_a_box_shaped_part_is_gripped_across_its_short_side_with_the_jaw_opened_for_it():

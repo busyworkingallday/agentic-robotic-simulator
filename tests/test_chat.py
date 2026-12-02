@@ -752,6 +752,28 @@ def test_plan_pick_answers_from_the_block_list():
     assert plan(I("order_pick", [("red", 1)], pick_ref="top_left"), EMPTY_ST, W, 8).kind == "send"
 
 
+def test_a_plain_one_colour_order_is_sent_when_the_model_refuses_or_asks_again():
+    """Finals table on Qwen3.5 Q4 (12/02, 3 of 3 runs): 「幫我夾紅色」 after a finished order was refused, 「深綠」 to the
+    ask-back after 「幫我夾綠色」 asked again; the user saying it again gets the same."""
+    done = load("configs/chat/finals_utterances.yaml")["presets"]["done"]
+    a = plan(I("reject", [], reply="紅色不在目前的色票需求中"), done, W, 8, "幫我夾紅色")
+    assert a.kind == "send" and a.args == {"counts": {"red": 1}, "mode": "set"}
+    a = plan(I("clarify", [], reply="請確認您是要深綠色嗎"), done, W, 8, "深綠", context="幫我夾綠色")
+    assert a.kind == "send" and a.args == {"counts": {"dark_green": 1}, "mode": "set"}
+    order = dict(done, ledger=dict(done["ledger"], target={"red": 2, "yellow": 1}))
+    a = plan(I("order_set", [("yellow", 2)]), order, W, 8, "只要兩顆黃色就好")    # the model: set (keeps red 2)
+    assert a.kind == "send" and a.args["mode"] == "total"
+    for text, ctx in [("不要紅色", ""), ("紅色", ""), ("要紅色嗎", ""), ("深綠", "我要兩顆綠色"), ("藍綠", "")]:
+        assert plan(I("reject", []), done, W, 8, text, context=ctx).kind == "say", text
+
+
+def test_a_pick_of_the_one_plush_is_a_plain_order():
+    """pick_by_position on: 「拿狗狗給我」 came back as order_pick nearest, sent as one more plush (finals table, 12/02)."""
+    st = load("configs/chat/finals_utterances.yaml")["presets"]["plush"]
+    a = plan(I("order_pick", [("plush", 1)], pick_ref="nearest"), st, W, 8, "拿狗狗給我")
+    assert a.kind == "send" and a.args == {"counts": {"plush": 1}, "mode": "total"}
+
+
 EMPTY_ST = {"active": False, "colors_in_scene": ["blue", "red", "yellow"],
             "ledger": {"revision": 0, "target": {}, "delivered": {}, "need": {}, "over": {}}}
 

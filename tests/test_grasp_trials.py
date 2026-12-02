@@ -56,7 +56,7 @@ def test_every_pick_is_logged_and_a_plush_on_its_side_is_taken_by_its_side_grasp
                     "upright": False, "state": "side", "head": [0.21, 0.13],
                     "parts": {"dog": [0.20, 0.13], "tram": [0.22, 0.13]}}]
     ok, info = arm.pick({"color": "plush", "x": 0.212, "y": 0.131, "z_top": 0.06, "yaw": 0.0}, trial={"cell": [5, 3]})
-    assert not ok and info["reason"] == "missed" and planned[0]["state"] == "side" and planned[0]["part"] == "dog"
+    assert not ok and info["reason"] == "missed" and planned[0]["state"] == "side" and planned[0]["part"] == "tram"
     arm._pick_block = lambda block, phase: (True, {"gripper_pct": 16.5, "outward_mm": 10.0})
     assert arm.pick({"color": "red", "x": 0.25, "y": 0.1, "z_top": 0.03, "yaw": 0.2})[0]
     rows = T.load(tmp_path / "t.jsonl")

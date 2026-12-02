@@ -177,7 +177,7 @@ PROMISE = re.compile(r"(好的|沒問題|馬上|立刻|正在|我來|我會|這�
 LOOK_CLAIM = re.compile(r"(重新|再次|已經|幫你|我來|正在).{0,4}(確認|看|掃|檢查|觀察)")
 # Program-side guards for phrasings the Q4 model got wrong every time in the finals semantic test (11/30)
 ORDINAL = re.compile(rf"第\s*[{NUM_CHARS}]+\s*[顆個]")          # 「第二顆藍色」: not a position the program knows
-WHOLE_SET = re.compile(r"全部(都)?(改|換)成|整張|總共")           # 「全部改成一顆紅色」: the whole order, not one colour
+WHOLE_SET = re.compile(r"全部(都)?(改|換)成|整張|總共|^\s*(我|那)?(就)?只要(?!再|加)")   # 「全部改成一顆紅色」, 「只要兩顆黃色就好」 (「紅色只要兩顆」: red only)
 CORRECTION = re.compile(r"^\s*(不對|不是|錯了|搞錯|更正)")        # 「不對，是兩顆藍色」: replaces what was just said
 MORE = re.compile(rf"[{NUM_CHARS}]\s*[顆個]|再|加|多")
 # 「每種顏色各一顆」「各來兩顆」: every colour, said so (the model lists the colours in the scene)
@@ -220,6 +220,29 @@ def carry_pick_ref(intent: dict, text: str, prev: str, words) -> dict:
 def said_colors(text: str, words) -> set:
     """Colours the user actually said (not the model's items)."""
     return {c for c, v in words.cfg.items() if any(w in text for w in v.get("words", []))}
+
+
+SIMPLE_VERB = re.compile(r"^(請|麻煩)?(你)?(幫我|幫忙|給我|我要|我想要)?(夾|拿|要|來)?(一|1)?[顆個]?$")
+SIMPLE_TAIL = re.compile(r"^(的|色)?(積木|方塊)?(給我|過來)?(好了|吧)?[。!！]?$")
+
+
+def simple_order(text: str, words, context: str = "") -> str | None:
+    """The one colour of an order too plain to misread, for when the model refused or asked back anyway: a verb and
+    one colour (「幫我夾紅色」「我要一顆藍的」), or just the colour (「深綠」) as the answer to an ask-back whose
+    words named no single colour and no count (「幫我夾綠色」 -> 「哪種綠色？」). None otherwise."""
+    said = said_colors(text, words)
+    if len(said) != 1:
+        return None
+    c = next(iter(said))
+    t = re.sub(r"\s", "", text)
+    w = max((w for w in words.cfg[c].get("words", []) if w in t), key=len)
+    head, _, tail = t.partition(w)
+    if not SIMPLE_VERB.match(head) or not SIMPLE_TAIL.match(tail):
+        return None
+    if head:
+        return c
+    asked = re.sub(r"\s", "", context or "")
+    return c if asked and len(said_colors(asked, words)) != 1 and not COUNT_SAID.search(asked) else None
 
 
 def guessed_colors(text: str, intent: dict, st: dict, words, context: str = "") -> set:
@@ -408,6 +431,12 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     if k in ("order_pick", "clarify") and re.search(r"中間|正中", text) and said_colors(text, words):
         return ask("位置請說左上角、右上角、左下角、右下角、最左邊、最右邊、最遠（最上面）或最近（最下面），"
                    "例如「最左邊那顆藍色」。", "clarify(guard)")
+    simple = simple_order(text, words, context) if k in ("reject", "clarify") and not q else None
+    if simple:     # 「幫我夾紅色」 after a finished order, 「深綠」 to 「哪種綠色？」: refused / asked again every time (12/02)
+        k, intent = "order_set", {**intent, "intent": "order_set", "items": [{"color": simple, "count": 1}]}
+    if k == "order_pick" and set(_items(intent)) == {"plush"}:   # one plush: no position to choose (「拿狗狗給我」)
+        k, intent = "order_total", {**intent, "intent": "order_total", "items": [{"color": "plush", "count": 1}],
+                                    "pick_ref": None}
     said_ref = ref_in(text)          # 「下面那顆」 (no 左／右): the bottom of the map, not a corner
     if k == "order_pick" and said_ref in ("farthest", "nearest") and not re.search(r"左|右", text):
         intent = {**intent, "pick_ref": said_ref}

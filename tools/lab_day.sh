@@ -38,6 +38,7 @@
 #     grasp-map    program-grasp success map: grasp-map plush | block (guided trials per pink cell; LABEL=v2 names
 #                  the parameter set); grasp-map report plush | block draws outputs/grasp_map/<object>.png
 #     chat-web     chat page on the real arm (Q4=1: llama.cpp Q4_K_M on this PC; LLM_URL / LLM_MODEL: another service)
+#     d455-moved   has the D455 moved? ArUco marker pixels now vs REFERENCE (the set's rgb.png); not the depth, it drifts
 #     d455-restore re-mounted D455: live height / tilt vs the target pose from the table plane, reference edges for
 #                  the in-plane position (--once: report only); then d455-capture / d455-fit
 #     d455-capture finals: D455 depth + follower readings for the camera pose. --auto (empty table, torque on):
@@ -69,7 +70,7 @@ ROUTE="$ROUTES/right-park-channel-$RIG.json"
 DROP_BEIGE="$ROUTES/right-drop-beige-$RIG.json"
 DROP_PINK="$ROUTES/right-drop-pink-$RIG.json"
 CARDS="outputs/$DATE-cards.json"
-TRAYS="outputs/$RIG-trays/trays.json"   # fixed D455 tray corners from the clean reference (step `trays`)
+TRAYS="${TRAYS:-outputs/$RIG-trays/trays.json}"   # fixed D455 tray corners from the clean reference (step `trays`); export TRAYS=... to pair new trays with an older route
 SETUP="outputs/$RIG-right.setup.json"
 SESSION="outputs/$DATE-right"
 # D455 tray reference for `overlay`: the latest `reference` capture, else the 11/25 one (REFERENCE=... overrides)
@@ -124,7 +125,8 @@ case "$step" in
   trays)
     # Fix the tray corners once from the clean reference (no hands or arm over the trays).
     [[ -e "$TRAYS" ]] && { echo "$TRAYS exists; remove it to refit"; exit 1; }
-    "$PY" tools/real_locate.py --image "$REFERENCE" --save-trays --out "$(dirname "$TRAYS")" ;;
+    # --outer: corners on the outer rim (the colour frame alone can sit on the floor edge); with POSE, sizes in mm
+    "$PY" tools/real_locate.py --image "$REFERENCE" --save-trays --outer ${POSE:+--pose "$POSE"} --out "$(dirname "$TRAYS")" ;;
   guide)
     # Live D455 placement guide: tray grids, live block mm, optional target  (guide --target pink 120 80 30 red)
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
@@ -270,7 +272,31 @@ PYEOF
     # Model service: Q4=1 -> llama.cpp Q4_K_M on this PC (docker/llamacpp/serve.sh up, port 8001, 6 GB, Turing OK);
     # LLM_URL / LLM_MODEL -> any OpenAI-compatible service (e.g. BF16 vLLM on the 5090: http://<host>:8000/v1)
     if [[ -n "${Q4:-}" ]]; then LLM_URL="${LLM_URL:-http://127.0.0.1:8001/v1}"; LLM_MODEL="${LLM_MODEL:-Qwen3.5-9B-Q4_K_M}"; fi
-    uv run tools/chat_web.py --backend real ${LLM_URL:+--base-url "$LLM_URL"} ${LLM_MODEL:+--model "$LLM_MODEL"} "$@" ;;
+    # Neither given: Ollama on this PC when it answers (qwen3.5 Q4_K_M; docker here has no GPU access)
+    if [[ -z "${LLM_URL:-}" ]] && curl -sf -m 2 http://127.0.0.1:11434/api/version >/dev/null; then
+      LLM_URL=http://127.0.0.1:11434/v1; LLM_MODEL="${LLM_MODEL:-qwen3.5:latest}"; echo "model service: Ollama $LLM_MODEL"
+    fi
+    # Voice: faster-whisper (STT_MODEL=small by default; STT_MODEL=none: the browser's recogniser, needs the network) on
+    # the GPU with pip's CUDA libraries (12/02 on the 2080 Ti: 0.2 s per sentence, the CPU 5.4 s); STT_DEVICE=cpu, or
+    # the CPU by itself when those libraries do not load. The model is fetched once into the Hugging Face cache.
+    STT=(); STT_ARGS=()
+    if [[ "${STT_MODEL:-small}" != none ]]; then
+      STT=(--with faster-whisper); dev="${STT_DEVICE:-cuda}"
+      if [[ "$dev" == cuda ]]; then
+        STT+=(--with nvidia-cublas-cu12 --with "nvidia-cudnn-cu12==9.*")
+        if LIBS=$(uv run -q "${STT[@]}" python -c 'import nvidia.cublas.lib as a, nvidia.cudnn.lib as b
+print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
+          export LD_LIBRARY_PATH="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        else
+          STT=(--with faster-whisper); dev=cpu; echo "voice: CUDA libraries not available, faster-whisper on the CPU"
+        fi
+      fi
+      STT_ARGS=(--stt-model "${STT_MODEL:-small}" --stt-device "$dev")
+    fi
+    uv run "${STT[@]}" tools/chat_web.py --backend real ${LLM_URL:+--base-url "$LLM_URL"} ${LLM_MODEL:+--model "$LLM_MODEL"} \
+        "${STT_ARGS[@]}" "$@" ;;
+  d455-moved)
+    "$PY" tools/d455_moved.py --serial "$D455" --reference "$REFERENCE" "$@" ;;
   d455-restore)
     # Target = the fitted pose (POSE=..., else 11/25); TARGET=outputs/d455/restore-target-*.json for a pose saved with t.
     "$CAMPY" tools/d455_restore.py --serial "$D455" --target "${TARGET:-${POSE:-outputs/d455/pose_261125.json}}" \
