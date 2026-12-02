@@ -378,6 +378,23 @@ def grasp_plan(plush, pan_xy, params=None) -> dict:
         size = p.get("part_size_mm") if not isinstance(p.get("part_size_mm"), dict) else None
         part_yaw = plush.get("top_yaw")                  # tilted: the outline of the tram's top end
     r = math.atan2(ref[1] - pan_xy[1], ref[0] - pan_xy[0])
+    lean_grip = p.get("lean_grip") if state == "tilted" else None
+    if lean_grip:
+        # The tram leans head-down: its top end lies off the footprint centre in the lean direction. The top outline
+        # itself is near square on the D455 (12/01: 52-60 x 48-56 mm, its axis a grid direction; 12/02: three misses
+        # with the jaw ~90 deg off), so the direction comes from the centre -> top. "across" closes over the tram's
+        # width (its side walls stay vertical), "along" over the slanted roof / underside; lean_back_mm moves the
+        # grasp from the top corner back towards the middle of the tram's cross-section.
+        top_xy = np.asarray(plush.get("top_xy") or plush.get("head") or (plush["x"], plush["y"]), float)
+        lean = top_xy - np.array([plush["x"], plush["y"]])
+        if np.linalg.norm(lean) < 0.005:
+            lean = np.array([math.cos(plush["yaw"]), math.sin(plush["yaw"])])
+        lean = lean / np.linalg.norm(lean)
+        ref = top_xy - lean * p.get("lean_back_mm", 0.0) / 1000
+        r0 = math.atan2(ref[1] - pan_xy[1], ref[0] - pan_xy[0])
+        a = math.atan2(lean[1], lean[0]) + (math.pi / 2 if lean_grip == "across" else 0.0)
+        r = min((a, a + math.pi), key=lambda c: abs((c - r0 + math.pi) % (2 * math.pi) - math.pi))
+        size, part_yaw = [2 * p.get("lean_half_mm", 30.0)] * 2, None
     if size and part_yaw is not None and p.get("open_across") == "short":
         # the fingers close across the part's short side (a box gripped across a diagonal needs more than the jaw
         # opens): of the two directions, the one nearer radial (the smaller wrist turn, fixed finger base side)
