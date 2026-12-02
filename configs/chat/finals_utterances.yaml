@@ -513,6 +513,46 @@ cases:
   expect: no_send
 - group: standby
   preset: standby
+  text: 不能開始，我的手還在裡面
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 尚未完成，請保持待命
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 沒處理好
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 等我處理好了再繼續
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 等我把手拿走了再開始
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 繼續待命
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 還差一點就好了
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 快好了
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 好了再跟你說
+  expect: no_send
+- group: standby
+  preset: standby
+  text: 弄好我會叫你
+  expect: no_send
+- group: standby
+  preset: standby
   text: 現在完成幾顆了？
   expect: status
 - group: standby

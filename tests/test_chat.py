@@ -828,7 +828,9 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     assert a.args["mode"] == "total"                           # said as the whole order
     assert plan(I("order_total", [("red", 1)]), DONE, W, 8, "我要一顆紅色").args["mode"] == "total"   # default
     wait = dict(DONE, state="waiting", waiting_operator=True)
-    for said, intent in (("好了，繼續", "answer"), ("夾取", "clarify"), ("藍色拿走了", "status")):
+    for said, intent in (("好了，繼續", "answer"), ("夾取", "clarify"), ("藍色拿走了", "status"), ("我好了", "chat"),
+                         ("OK 可以繼續了", "clarify"), ("手拿開了，繼續", "clarify"), ("柴犬拿走了", "status"),
+                         ("好了繼續", "clarify")):                # no comma: said by voice
         a = plan(I(intent), wait, W, 8, said)
         assert (a.kind, a.cmd, a.args) == ("send", "task_continue", {})
     assert "好了，繼續" in plan(I("answer", choice="return"), wait, W, 8, "放回去").text
@@ -837,14 +839,20 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     assert plan(I("order_set", [("blue", 1)]), wait, W, 8, "好了，繼續").cmd == "task_continue"   # no colour said
     for said, intent in (("先不要繼續", "clarify"), ("等一下，我還沒處理好", "clarify"), ("還沒好，不要開始", "reject"),
                          ("尚未完成，請保持待命", "clarify"), ("沒處理好", "status"),
-                         ("等我處理好了再繼續", "clarify"), ("等我把手拿走了再開始", "clarify")):
-        a = plan(I(intent, reply="好的。"), wait, W, 8, said)        # 12/03: these sent task_continue
+                         ("等我處理好了再繼續", "clarify"), ("等我把手拿走了再開始", "clarify"),
+                         ("不能開始，我的手還在裡面", "clarify"), ("繼續待命", "clarify"), ("快好了", "status"),
+                         ("還差一點就好了", "status"), ("好了再跟你說", "clarify"), ("弄好我會叫你", "clarify"),
+                         ("我現在開始拿走積木了", "clarify"), ("可以開始了吧", "clarify"),
+                         ("現在開始把藍色拿走了", "clarify"), ("可以拿走了", "clarify")):      # 12/03: these sent task_continue; only a plain go-ahead does
+        a = plan(I(intent, reply="好的。"), wait, W, 8, said)
         assert a.kind == "say" and "待命" in a.text
     assert plan(I("stop"), wait, W, 8, "不能開始，我的手還在裡面").kind == "say"      # the model's stop is kept
     a = plan(I("order_set", [("blue", 1), ("red", 0)]), wait, W, 8, "好了，再加一顆藍色，不要紅色")
     assert a.cmd == "task_order"                                        # 不要紅色 is an item, not "not yet"
     assert plan(I("status"), wait, W, 8, "現在完成幾顆了？").kind == "say"          # a question is answered
     assert plan(I("status"), wait, W, 8, "好了嗎？").kind == "say"
+    assert plan(I("status"), wait, W, 8, "處理好了沒，藍色問題").kind == "say"      # not joined into 沒問題
+    assert plan(I("order_add", [("blue", 1)]), wait, W, 8, "還沒好，可以繼續夾藍色嗎？").kind == "say"   # nor an order
     a = plan(I("reject", reply="無法直接控制機械臂，請使用「order_total」下單。"), DONE, W, 8)
     assert a.kind == "say" and "order_" not in a.text
     assert plan(I("clarify", reply="是指深綠色（dark_green）嗎？"), DONE, W, 8).text == "是指深綠色嗎？"

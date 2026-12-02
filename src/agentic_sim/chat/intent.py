@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from agentic_sim.task.pick_ref import REF_ZH, REFS, resolve
@@ -171,12 +172,20 @@ WHOLE_ORDER = re.compile(r"總共|全部|只要|都要|其他|其餘|保留|不�
 CHANGE_TO = re.compile(rf"(^|[^{COLOR_CHARS}色的])改成\s*[{NUM_CHARS}]")
 # At the finals standby (real arm, STANDBY_AFTER) these words go on, whatever intent the model picked (not an order)
 CONTINUE = re.compile(r"繼續|好了|好囉|可以了|[拿取]走了|處理[好完]|弄好|開始|夾取|完成|ok|OK|go")
-# ... unless the sentence says not yet (12/03: 「先不要繼續」「等一下，我還沒處理好」 sent task_continue while a hand
-# was in the tray). Any negation counts (「不能開始」「尚未完成」「沒處理好」): a missed "go on" is said again, a missed
-# "not yet" moves the arm. 「不要紅色」 is an order item and 「沒問題」 is a yes. A question (「好了嗎？」
-# 「現在完成幾顆了？」) goes to the model's intent.
-NOT_YET = re.compile(r"不|沒|未|別(?!的)|勿|慢著|暫停|等|稍後|待會|晚點|之後|再(?:繼續|開始|夾)")   # 「等我處理好了再繼續」
-NOT_AN_ITEM = re.compile(rf"(不要|不用|不拿)(?=[{COLOR_CHARS}])|沒問題")
+# ... but only when the whole sentence is a go-ahead said about now (go_now). 12/03: 「先不要繼續」「等我處理好了再
+# 繼續」「繼續待命」「快好了」 sent task_continue while a hand was in the tray, and a list of negations kept missing
+# one. The sentence must be made of these clauses and nothing else: a yes (「好了」「可以了」), the operator is done
+# (「藍色拿走了」「我的手拿開了」) or go on (「繼續夾」「可以開始了」); \x01 stands for a colour word. Anything else
+# (不、等、再、就、還、快、「現在開始把藍色拿走了」「可以拿走了」「可以開始了吧」) keeps the standby: a missed "go on"
+# is said again, a missed "not yet" moves the arm. A question (「好了嗎？」「現在完成幾顆了？」) goes to the model's
+# intent.
+_OBJ = r"(?:\x01[色的]*(?:積木|方塊)?|積木|方塊)"
+_YES = r"(?:好囉|可以了|(?:好的?|嗯|對|ok(?:ay)?|沒問題|完成)了?)"
+_DONE = rf"(?:我的手|我|手)?(?:把(?:手|{_OBJ}))?{_OBJ}?(?:已經|都)*(?:好|弄好|處理[好完]|[拿取]走|拿[開好掉完]|完成)了"
+_GO = (rf"(?:請|那|你|手臂|現在)*(?:可以(?:繼續|開始|夾取|夾)+{_OBJ}?了?"
+       rf"|(?:繼續|開始|夾取|夾|go)+{_OBJ}?[吧囉啦喔]?)")
+_SEP = r"[\s,.、。!~～]*"
+GO_NOW = re.compile(rf"{_SEP}(?:(?:{_YES}|{_DONE}){_SEP})*(?:{_GO}{_SEP})*", re.I)     # go on comes last
 ASKING = re.compile(r"嗎|了沒|[?？]|幾|多少")
 # a chat reply promising a motion: the chat never moves the arm, an order does
 PROMISE = re.compile(r"(好的|沒問題|馬上|立刻|正在|我來|我會|這就).{0,8}(夾|拿|放|送|搬|移|加快|放慢|減慢|轉|開|關|停|調)")
@@ -228,6 +237,14 @@ def carry_pick_ref(intent: dict, text: str, prev: str, words) -> dict:
 def said_colors(text: str, words) -> set:
     """Colours the user actually said (not the model's items)."""
     return {c for c, v in words.cfg.items() if any(w in text for w in v.get("words", []))}
+
+
+def go_now(text: str, words) -> bool:
+    """The whole sentence is a go-ahead (GO_NOW). A colour word becomes one mark, so nothing joins across it."""
+    t = unicodedata.normalize("NFKC", text)        # ＯＫ, ，
+    for w in sorted((w for v in words.cfg.values() for w in v.get("words", [])), key=len, reverse=True):
+        t = t.replace(w, "\x01")
+    return bool(GO_NOW.fullmatch(t))
 
 
 SIMPLE_VERB = re.compile(r"^(請|麻煩)?(你)?(幫我|幫忙|給我|我要|我想要)?(夾|拿|要|來)?(一|1)?[顆個]?$")
@@ -420,10 +437,11 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     # 「繼續夾藍色」 at the standby goes on (it is not 「再加一顆」): only a count / 再 / 加 makes it an order
     if st.get("waiting_operator") and CONTINUE.search(text) and k != "stop" and \
             (not k.startswith("order") or not said_colors(text, words) or not MORE.search(text)):
-        if NOT_YET.search(NOT_AN_ITEM.sub("", text)):
-            return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
-        if not ASKING.search(text):
+        asking = ASKING.search(text)
+        if go_now(text, words) and not asking:
             return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
+        if not asking or k.startswith("order"):         # 「還沒好，可以繼續夾藍色嗎？」 is not an order either
+            return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
     if tray:       # target = the tray, plus what is in the hand, being set down, or delivered (so the need is the tray)
