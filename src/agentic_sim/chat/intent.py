@@ -435,12 +435,12 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     if k not in INTENTS:
         return Action("say", "抱歉，我沒有理解，請換個說法。", intent=str(k), reply="error")
     # 「繼續夾藍色」 at the standby goes on (it is not 「再加一顆」): only a count / 再 / 加 makes it an order
-    if st.get("waiting_operator") and CONTINUE.search(text) and k != "stop" and \
+    if st.get("waiting_operator") and CONTINUE.search(text) and \
             (not k.startswith("order") or not said_colors(text, words) or not MORE.search(text)):
         asking = ASKING.search(text)
-        if go_now(text, words) and not asking:
+        if go_now(text, words) and not asking:          # also when the model said stop (12/03: 「可以了」「我好了」)
             return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
-        if not asking or k.startswith("order"):         # 「還沒好，可以繼續夾藍色嗎？」 is not an order either
+        if k != "stop" and (not asking or k.startswith("order")):   # 「還沒好，可以繼續夾藍色嗎？」 is not an order either
             return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
