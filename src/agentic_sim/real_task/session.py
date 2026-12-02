@@ -51,7 +51,10 @@ class RealSession:
         blocks = [{"block": i, "color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)],
                    "reachable": c == "plush" or bool(self.arm.reachable((float(t.pos[i][0]), float(t.pos[i][1]))))}
                   for i, c in enumerate(t.colors) if t.tray[i] == "storage"]
+        placed = [{"color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)]}
+                  for i, c in enumerate(t.colors) if t.tray[i] == "placement"]
         return {"storage": t.counts("storage"), "placement": t.counts("placement"), "clear": clear, "reason": reason,
+                "placement_blocks": placed,
                 "storage_blocks": blocks, "pan_xy": [float(x) for x in self.arm.pan_xy]}   # the chat page's tray map
 
     def start_task(self):
@@ -113,6 +116,9 @@ class RealHandler(TaskCommands):
 
     def cmd_scan(self):
         return self.session.scan()
+
+    def cmd_layout(self):
+        return self.session.arm.layout()
 
     # ---- keyboard operation (the chat page's 鍵盤操作; agentic_sim.real_task.jog) ----------------------------
     def _no_jog(self):

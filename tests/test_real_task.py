@@ -329,3 +329,20 @@ def test_an_out_of_reach_block_is_not_tried_and_the_question_says_so():
     assert s.task.ex.ledger.delivered == {"red": 1}
     slots = h.cmd_task_state()["slots"]                 # the chat map's beige slots
     assert slots[0] == {"name": "P1", "color": "red"} and all(x["color"] is None for x in slots[1:])
+
+
+def test_a_block_missed_twice_is_named_in_the_question_and_tried_again_after_wait():
+    """12/02: after two misses the question said the tray had no blue left, while the blue still lay there."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01, misses=["red", "red"])
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.question is not None)
+    q = s.task.ex.question
+    assert q["kind"] == "shortage" and q["missed"] == {"red": 1}
+    assert "夾了兩次沒夾到，還在粉盤上" in Words(load("configs/chat.yaml")["colors"]).question(q)
+    h.cmd_task_answer(id=q["id"], choice="wait")          # straightened: the same block is tried again
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    assert s.task.ex.ledger.delivered == {"red": 1}

@@ -254,3 +254,13 @@ def test_server_console_q_ends_and_ctrl_c_while_idle_only_says_how():
     assert not t.is_alive()
     assert any("只在動作中暫停" in x for x in said) and any("再按一次 q" in x for x in said)
     assert not raw.asked                       # no blocking prompt: the server kept serving while it waited
+
+
+
+def test_new_order_phrases_clear_the_ledger_like_the_reset_tool():
+    """12/02: 「重新訂訂單」 only got 「請告訴我新的需求」, and the next 「藍2」 was added to the old order."""
+    from chat_web import TOOLS, route
+    tools = [{"name": t["name"]} for t in TOOLS]
+    for said in ("重新訂訂單", "重新下單", "新訂單", "清空訂單", "重新開始"):
+        assert route(said, tools) == "reset", said
+    assert route("再訂兩顆藍色", tools) is None

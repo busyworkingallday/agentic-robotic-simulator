@@ -69,12 +69,6 @@ TOOLS = [
      "desc": "用鍵盤移動夾爪、張閉；結束時自動回停放位"},
     {"name": "pause", "label": "暫停手臂", "kind": "run", "desc": "手臂停在原處（和頂列按鈕相同）"},
     {"name": "resume", "label": "繼續手臂", "kind": "run", "desc": "暫停後接著做"},
-    {"name": "scene1", "label": "第一幕：兩藍一紅，紅色先放", "kind": "say", "text": "兩藍一紅，紅色先放",
-     "desc": "決賽題目：送紅、藍後待命；隊友拿走藍色後說「好了，繼續」，缺料時按「換成黃色」"},
-    {"name": "scene3a", "label": "第三幕：我要最左邊那顆藍色", "kind": "say", "text": "我要最左邊那顆藍色",
-     "needs": "pick_by_position", "desc": "同色指定：左右照桌面俯視圖"},
-    {"name": "scene3b", "label": "第三幕：再拿最遠那顆藍色", "kind": "say", "text": "再拿最遠那顆藍色",
-     "needs": "pick_by_position", "desc": "最遠＝俯視圖最上面"},
     {"name": "order", "label": "下單（方塊，程式夾取）", "kind": "insert", "text": "我要兩顆紅色、一顆藍色，藍色先放",
      "desc": "顏色和數量；可以說哪個先放"},
     {"name": "pick", "label": "指定哪一顆", "kind": "insert", "text": "我要最左邊那顆藍色", "needs": "pick_by_position",
@@ -89,7 +83,7 @@ TOOLS = [
 
 
 # typed phrases the program handles itself, before the model (the model cannot look or start over)
-ROUTE = [("reset", re.compile(r"重新開始|重下單|重來|從頭開始|清空(帳本|需求)")),
+ROUTE = [("reset", re.compile(r"重新開始|重下單|重新(下|訂)(訂)?單|重訂|新(的)?訂單|重來|從頭開始|清空(帳本|需求|訂單)")),
          ("look", re.compile(r"看(一下|一看|看)?(桌面|桌子|盤子|托盤|粉盤|米盤)|重新看|再看一次|重看|掃描|重掃|"
                              r"(米盤|粉盤|桌上|桌面|盤子|托盤|備料盤|放置盤).{0,3}(有什麼|有哪些|有幾|剩|還有)"))]
 
@@ -141,6 +135,7 @@ class WebChat:
         self.busy = False
         self.question = None          # (text, id, quick replies) shown in the question card
         self.scene = None             # storage blocks for the page's map (task state storage_blocks)
+        self.layout = None            # the real arm: trays, slots, safe zone (to scale on the map)
         self.conn = True
 
     # ---- message log ------------------------------------------------------------------------------
@@ -164,6 +159,11 @@ class WebChat:
     def connect(self):
         """Report cursor first, then the question the task already waits on (its event is before the cursor)."""
         self.reporter.events_seen = self.reporter.call("task_events").get("next", 0)
+        if self.backend == "real":
+            try:
+                self.layout = self._control("layout")
+            except Exception:  # noqa: BLE001  (an older server: the map falls back to the blocks only)
+                self.layout = None
         shown = [f"[系統] {x}" for x in self.agent.show_open_question()]
         self.reporter.q_shown = self.agent.q_shown
         self.lines(shown, self.agent.q_shown if shown else ...)
@@ -182,7 +182,7 @@ class WebChat:
             sk = st.get("skill") or {}            # (an order's first look: keep the last map until it is done)
             scene = self._scene(st["storage_blocks"], st.get("pick_frame"), st.get("pan_xy"), st.get("placement"),
                                 sk.get("block") if sk.get("name") == "pick" else None, st.get("skipped_blocks"),
-                                st.get("slots"))
+                                st.get("slots"), st.get("placement_blocks"))
         if scene != self.scene:
             self.scene = scene
             self.put("scene", scene=scene)
@@ -192,15 +192,16 @@ class WebChat:
             self.put("question", text=card[0] if card else None, qid=card[1] if card else None,
                      quick=card[2] if card else [])
 
-    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None, slots=None) -> dict:
+    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None, slots=None, placed=None) -> dict:
         w = self.reporter.words
         blocks = list(blocks) + [dict(b, reachable=True, skipped=True) for b in skipped or []]
         slot_list = [dict(s, short=w.short(s["color"]) if s.get("color") not in (None, "placed") else "")
                      for s in slots or []]
         return {"blocks": blocks, "frame": frame, "pan": pan, "target": target, "slots": slot_list,
+                "layout": self.layout, "placed": list(placed or []),
                 "placement": {w.color(c): n for c, n in (placement or {}).items() if n},
-                "names": {c: w.color(c) for c in {b["color"] for b in blocks}},
-                "short": {c: w.short(c) for c in {b["color"] for b in blocks}}}
+                "names": {c: w.color(c) for c in {b["color"] for b in list(blocks) + list(placed or [])}},
+                "short": {c: w.short(c) for c in {b["color"] for b in list(blocks) + list(placed or [])}}}
 
     def run_polling(self, stop: threading.Event):
         while not stop.is_set():
@@ -301,7 +302,7 @@ class WebChat:
                 return ["[系統] D455 還在看，結果會更新在桌面俯視圖。"]
             if "storage_blocks" in r:
                 self.scene = self._scene(r["storage_blocks"], self.cfg.get("pick_frame"), r.get("pan_xy"),
-                                         r.get("placement"))
+                                         r.get("placement"), placed=r.get("placement_blocks"))
                 self.put("scene", scene=self.scene)
             seen = f"D455 剛看到：粉盤 {w.counts(r.get('storage'))}，米盤 {w.counts(r.get('placement'))}。"
             return [seen + ("" if r.get("clear", True) else f"（看不清：{r.get('reason')}）")]
@@ -320,7 +321,7 @@ class WebChat:
             self.question = None
             self.put("question", text=None, qid=None, quick=[])
             self.scene = self._scene(r.get("storage_blocks") or [], self.cfg.get("pick_frame"), r.get("pan_xy"),
-                                     r.get("placement"))
+                                     r.get("placement"), placed=r.get("placement_blocks"))
             self.put("scene", scene=self.scene)
             return [f"[系統] 重新開始：帳本清空。D455 看到：粉盤 {w.counts(r.get('storage'))}，"
                     f"米盤 {w.counts(r.get('placement'))}。可以下單了。"]

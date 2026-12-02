@@ -816,11 +816,13 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     """11/30 on the real arm: a new 「我要…」 after a done order adds (no_return: nothing is taken back), 「好了，
     繼續」 at the standby continues, a free question is answered but never promises a motion."""
     a = plan(I("order_total", [("dark_green", 1)]), DONE, W, 8, "深綠", keep_delivered=True)
-    assert a.args == {"counts": {"dark_green": 1}, "mode": "set"}
-    assert a.text == "好的，需求改為 黃色 1、藍色 1、深綠色 1（米盤上已經有的照算）。（相機上次沒看到深綠色積木，取料前會再看一次，沒有就會問你。）"
+    assert a.args == {"counts": {"dark_green": 1}, "mode": "add"}      # 12/02: after a done order, send these too
+    assert a.text == "好的，再送 深綠色 1。（相機上次沒看到深綠色積木，取料前會再看一次，沒有就會問你。）"
     a = plan(I("order_total", [("yellow", 1), ("blue", 1), ("dark_green", 1)]), DONE, W, 8, "要黃藍深綠",
              keep_delivered=True)
-    assert a.args["mode"] == "set" and "黃色 1、藍色 1、深綠色 1" in a.text
+    assert a.args["mode"] == "add" and "再送 黃色 1、藍色 1、深綠色 1" in a.text
+    a = plan(I("order_set", [("yellow", 1), ("blue", 1)]), DONE, W, 8, "黃藍各1", keep_delivered=True)
+    assert a.args == {"counts": {"yellow": 1, "blue": 1}, "mode": "add"}   # 12/02: the blue was counted as delivered
     a = plan(I("order_total", [("red", 1)]), DONE, W, 8, "全部改成一顆紅色", keep_delivered=True)
     assert a.args["mode"] == "total"                           # said as the whole order
     assert plan(I("order_total", [("red", 1)]), DONE, W, 8, "我要一顆紅色").args["mode"] == "total"   # default
@@ -1113,3 +1115,13 @@ def test_a_colour_missing_from_the_last_look_is_looked_for_again_before_saying_n
         return empty
     llm = ReplayLLM({"最左邊那顆紅色": I("order_pick", [("red", 1)], pick_ref="leftmost")})
     assert ChatAgent(no_scan, llm, CFG).handle("最左邊那顆紅色") == ["場景裡沒有紅色積木。"]
+
+
+def test_a_position_pick_with_another_colour_and_the_users_position_word():
+    """12/02 on the real arm: 「上面那顆藍色和一顆紫色」 was asked back; 「最上面那顆藍色」 was confirmed as 最遠."""
+    reds4 = load("configs/chat/utterances.yaml")["presets"]["reds4"]
+    from agentic_sim.chat.intent import said_where
+    a = plan(I("order_pick", [("red", 1), ("yellow", 1)], pick_ref="leftmost"), reds4, W, 8, "最左邊那顆紅色和一顆黃色")
+    assert a.kind == "send" and a.args["pick"] == {"color": "red", "ref": "leftmost"}
+    assert a.args["counts"] == {"red": 1, "yellow": 1} and a.text.endswith("，再加 黃色 1。")
+    assert said_where("farthest", "最上面那顆藍色") == "最上面" and said_where("farthest", "最遠的藍色") == "最遠"

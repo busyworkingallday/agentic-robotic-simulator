@@ -178,7 +178,8 @@ LOOK_CLAIM = re.compile(r"(重新|再次|已經|幫你|我來|正在).{0,4}(確�
 # Program-side guards for phrasings the Q4 model got wrong every time in the finals semantic test (11/30)
 ORDINAL = re.compile(rf"第\s*[{NUM_CHARS}]+\s*[顆個]")          # 「第二顆藍色」: not a position the program knows
 WHOLE_SET = re.compile(r"全部(都)?(改|換)成|整張|總共|^\s*(我|那)?(就)?只要(?!再|加)")   # 「全部改成一顆紅色」, 「只要兩顆黃色就好」 (「紅色只要兩顆」: red only)
-CORRECTION = re.compile(r"^\s*(不對|不是|錯了|搞錯|更正)")        # 「不對，是兩顆藍色」: replaces what was just said
+CORRECTION = re.compile(r"^\s*(不對|不是|錯了|搞錯|更正)")
+REPLACES_ORDER = re.compile(r"改|換|取消|少")    # 「紅色改成黃色」「藍色換掉」: a change, not 「再送」        # 「不對，是兩顆藍色」: replaces what was just said
 MORE = re.compile(rf"[{NUM_CHARS}]\s*[顆個]|再|加|多")
 # 「每種顏色各一顆」「各來兩顆」: every colour, said so (the model lists the colours in the scene)
 EACH_COLOR = re.compile(rf"每一?[種個樣色]|各[{NUM_CHARS}來拿要放]")
@@ -453,6 +454,14 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             k = "answer"
             intent = {**intent, "intent": "answer", "question_id": q["id"], "choice": "substitute",
                       "substitute_color": next(iter(named)), "items": []}
+    delivered = {c: n for c, n in (led.get("delivered") or {}).items() if n > 0}
+    # 12/02: after a finished order, 「黃藍各1」「藍2」 mean "send these too" (they were read as the whole order:
+    # the blue already in the tray counted, only yellow was fetched). 「改成／總共／只要／不要…」 still replace.
+    again = (keep_delivered and k in ("order_total", "order_set") and delivered and not led.get("need")
+             and not (WHOLE_ORDER.search(text) or WHOLE_SET.search(text) or REPLACES_ORDER.search(text)
+                      or CORRECTION.search(text)))
+    if again:
+        k, intent = "order_add", {**intent, "intent": "order_add"}
     if k in ("order_total", "order_add", "order_set"):
         guard = ambiguity(text, intent, st, words, context)
         if guard:
@@ -466,13 +475,12 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             items = {c: n for c, n in items.items() if n > 0}
             if not items:
                 return ask("要追加哪個顏色、幾顆？")
-            mode, confirm = "add", f"好的，追加 {words.counts(items)}。"
+            mode, confirm = "add", (f"好的，再送 {words.counts(items)}。" if again else f"好的，追加 {words.counts(items)}。")
         elif k == "order_set":   # only the named colours: sent as mode set, so an order arriving first is kept
             mode = "set"
         else:
             items = {c: n for c, n in items.items() if n > 0}
             mode = "total"
-            delivered = {c: n for c, n in (led.get("delivered") or {}).items() if n > 0}
             kept = keep_delivered and delivered and not led.get("need") and not WHOLE_ORDER.search(text)
             if kept:
                 mode = "set"
@@ -514,7 +522,17 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     if k == "order_pick":
         if guessed_colors(text, intent, st, words, context):     # 「我要最左邊那顆」: the model picked a colour
             return ask("要哪個顏色的那一顆？例如「最左邊那顆藍色」。", "clarify(guard)")
-        return plan_pick(intent, st, words, max_count, target, scene)
+        items = {c: n for c, n in _items(intent).items() if n > 0}
+        pc = pick_color(text, items, words) if len(items) > 1 and intent.get("pick_ref") in REFS else None
+        if pc:     # 「上面那顆藍色和一顆紫色」 (12/02): that blue by position, the purple as a plain order
+            act = plan_pick({**intent, "items": [{"color": pc, "count": 1}]}, st, words, max_count, target, scene, text)
+            if act.kind != "send":
+                return act
+            rest = {c: n for c, n in items.items() if c != pc}
+            act.args = {**act.args, "counts": {**act.args["counts"], **rest}}
+            act.text = act.text.rstrip("。") + f"，再加 {words.counts(rest)}。"
+            return act
+        return plan_pick(intent, st, words, max_count, target, scene, text)
     if k == "answer":
         if not q:
             if st.get("waiting_operator"):
@@ -555,7 +573,32 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     return rej(reply or "這個要求我做不到。")
 
 
-def plan_pick(intent: dict, st: dict, words, max_count: int, target: dict, scene: set) -> Action:
+def pick_color(text: str, items: dict, words) -> str | None:
+    """The colour the position words point at: the one named first after them (「上面那顆藍色和一顆紫色」 -> blue)."""
+    t = re.sub(r"\s", "", text)
+    m = next((re.search(w, t) for _, w in REF_WORDS if re.search(w, t)), None)
+    if not m:
+        return None
+    at = {}
+    for c in items:
+        for w in words.cfg[c].get("words", []):
+            i = t.find(w, m.end())
+            if i >= 0:
+                at[c] = min(at.get(c, i), i)
+    return min(at, key=at.get) if at else None
+
+
+def said_where(ref: str, text: str) -> str:
+    """The position as the user said it: 「最上面」 stays 最上面 (it is the farthest on the map) — 12/02 「最上面那顆
+    藍色」 was confirmed as 「最遠那顆」 and sounded misheard."""
+    for r, w in (("farthest", r"最上面|上面|上方"), ("nearest", r"最下面|下面|下方")):
+        m = re.search(w, text or "")
+        if ref == r and m:
+            return m.group(0)
+    return REF_ZH[ref]
+
+
+def plan_pick(intent: dict, st: dict, words, max_count: int, target: dict, scene: set, text: str = "") -> Action:
     """One block named by position. Answered early from the task's block list when the task exposes one (missing
     colour, out of reach, words that fit two blocks); the executor checks again when it picks (pick_rejected)."""
     from agentic_sim.task.ledger import Ledger
@@ -565,7 +608,7 @@ def plan_pick(intent: dict, st: dict, words, max_count: int, target: dict, scene
     if len(items) != 1 or ref not in REFS:
         return Action("say", "要哪個顏色、哪個位置的那一顆？例如「左上角那顆紅色」。", intent=k, reply="ask")
     c = next(iter(items))
-    name, where = words.color(c), REF_ZH[ref]
+    name, where = words.color(c), said_where(ref, text)
     if c not in scene:
         return Action("say", f"場景裡沒有{words.item(c)}。", intent=k, reply="reject")
     if "storage_blocks" in st:

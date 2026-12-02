@@ -472,6 +472,19 @@ class RealArm:
     def gripper_open(self) -> bool:
         return float(self.driver.target.get("gripper", 0.0)) >= 25.0
 
+    def layout(self) -> dict:
+        """Trays (corners on the rim plane, mount m), beige slots P1-P4 and the plush slot P0, the safe grasp zone:
+        the chat page draws the table to scale from these (12/02)."""
+        trays = {t: np.round(self.cam.on_plane(np.asarray(q, float), 0.023)[:, :2], 4).tolist()
+                 for t, q in self.quads.items()}
+        slots = [{"name": f"P{i + 1}", "xy": [round(x, 4), round(y, 4)]} for i, (x, y) in enumerate(self.slots)]
+        slots.append({"name": "P0", "xy": [round(v, 4) for v in self.plush_slot]})
+        z = self.zone or {}
+        zone = {"phi_deg": np.asarray(z.get("phi_deg", []), float).round(2).tolist(),
+                "r_safe_m": np.asarray(z.get("r_safe_m", []), float).round(4).tolist(),
+                "r_min_m": float(z.get("r_min_m", 0.0))} if z else None
+        return {"trays": trays, "slots": slots, "zone": zone, "pan": [float(v) for v in self.pan_xy]}
+
     def reachable(self, xy) -> bool:
         from agentic_sim.real_place import GRASP_M, HOVER_M, OPEN_PCT
         if not self.in_zone(self.zone, xy[0], xy[1]):

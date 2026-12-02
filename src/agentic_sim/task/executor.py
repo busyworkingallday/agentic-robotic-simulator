@@ -498,13 +498,23 @@ class TaskExecutor:
                 n = sum(not self.reachable(self.block_xy(b)) for b in self.available(c))
                 if n:
                     far[c] = n
+        missed = {}
+        for c in needed:
+            n = sum(1 for b in (self.inventory or {}).get("blocks", {}).get(c, []) if b in self.skipped
+                    and b not in self.delivered_blocks and b != self.holding) if self.snapshot_mode else 0
+            if n:
+                missed[c] = n
+        if missed:
+            kw0 = {"missed": missed}
+        else:
+            kw0 = {}
         if far:
             q_at = txt.rfind(". ") + 2                 # before the choices
             txt = txt[:q_at] + "Out of reach: " + ", ".join(f"{n} {c}" for c, n in far.items()) + ". " + txt[q_at:]
             kw = {"out_of_reach": far}
         else:
             kw = {}
-        self._ask("shortage", txt, options, delivered=delivered, missing=dict(needed), available=stock, **kw,
+        self._ask("shortage", txt, options, delivered=delivered, missing=dict(needed), available=stock, **kw, **kw0,
                   substitute_candidates=candidates, delivery_sequence=list(self.delivery_seq),
                   observation=None if self.inventory is None else self.inventory.get("n"))
 

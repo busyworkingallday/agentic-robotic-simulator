@@ -99,8 +99,8 @@ class RealTaskExecutor(TaskExecutor):
             self.park_pending = True   # the arm rests at the start pose between blocks: park before anyone restocks
         if e["kind"] == "block_skipped" and e.get("reason") != "dropped":
             self.retryable.add(e["block"])
-        elif e["kind"] == "order":
-            self.retry_skipped()
+        elif e["kind"] == "order" or (e["kind"] == "answer" and e.get("choice") == "wait"):
+            self.retry_skipped()       # 等補料 after misses: the operator may have straightened the block
         if e["kind"] == "task_done":
             self.round_done = True
         elif e["kind"] == "order" and self.round_done:      # a new round: count its deliveries, standby once again
@@ -125,7 +125,13 @@ class RealTaskExecutor(TaskExecutor):
 
     def view(self) -> dict:
         return {**super().view(), "waiting_operator": self.waiting_operator,   # the chat's 「好了，繼續」
-                "slots": self.slot_view()}
+                "slots": self.slot_view(), "placement_blocks": self.placement_blocks()}
+
+    def placement_blocks(self) -> list:
+        """Blocks the last look saw in the beige tray, where they are (the chat page's map)."""
+        tr = self.tracker
+        return [{"color": c, "xy": [round(float(tr.pos[b][0]), 4), round(float(tr.pos[b][1]), 4)]}
+                for b, c in enumerate(tr.colors) if tr.tray[b] == "placement"]
 
     def slot_view(self) -> list:
         """The beige slots for the chat page's map (12/02): what the last look saw in each (within 4 cm), or "placed"

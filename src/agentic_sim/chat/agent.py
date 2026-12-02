@@ -64,6 +64,7 @@ class ChatAgent:
         self._last_progress = None
         self.progress_reports = bool(cfg.get("progress_reports", True))   # skill_start -> [進度] lines
         self.need_choice = None    # question id whose disposal must be chosen again before parameters are accepted
+        self._over_said: set = set()   # (colour, delivered) over-deliveries already reported
         self.log = log or (lambda m: None)
         self.clock = clock
 
@@ -257,6 +258,10 @@ class ChatAgent:
         out = []
         for e in r.get("events", []):
             line = self.words.event(e)
+            if e["kind"] == "over_delivery":       # the same extra block at every revision: said once (12/02)
+                key = (e.get("color"), e.get("delivered"))
+                line = None if key in self._over_said else line
+                self._over_said.add(key)
             if line is None and self.progress_reports:
                 p = self.words.progress(e)
                 line = f"[進度] {p}" if p and p != self._last_progress else None   # repeated looks: said once

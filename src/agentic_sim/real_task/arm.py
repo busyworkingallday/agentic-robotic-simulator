@@ -177,5 +177,15 @@ class FakeArm:
     def reachable(self, xy) -> bool:
         return math.hypot(xy[0] - self.pan_xy[0], xy[1] - self.pan_xy[1]) <= REACH_M
 
+    def layout(self) -> dict:
+        """The simulated table's trays, slots and reach for the chat page's map (same shape as RealArm.layout)."""
+        rect = lambda x0, x1, y0, y1: [[x1, y0], [x1, y1], [x0, y1], [x0, y0]]   # noqa: E731
+        # the registered outer sizes (pink 305 x 230, beige 365 x 265 mm), long side forward as in the lab (12/02)
+        return {"trays": {"pink": rect(0.110, 0.415, 0.020, 0.250), "beige": rect(0.130, 0.495, -0.285, -0.020)},
+                "slots": [{"name": f"P{i + 1}", "xy": list(s)} for i, s in enumerate(self.slots)]
+                + [{"name": "P0", "xy": list(self.plush_slot)}],
+                "zone": {"phi_deg": [-90.0, 90.0], "r_safe_m": [REACH_M, REACH_M], "r_min_m": 0.12},
+                "pan": list(self.pan_xy)}
+
     def close(self):
         pass
