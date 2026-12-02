@@ -75,11 +75,13 @@ class Words:
     def far(self, q: dict) -> str:
         """The real arm: blocks of a missing colour outside the safe grasp zone (not tried; 12/02)."""
         far, missed = q.get("out_of_reach") or {}, q.get("missed") or {}
+        each = lambda d: "、".join(      # noqa: E731  「紫色有 1 顆」 (「紫色 1在夾不到的位置」 ran together, 12/03)
+            f"{self.color(c)}有 {n} {'個' if self.cfg.get(c, {}).get('object') else '顆'}" for c, n in d.items() if n)
         out = ""
         if far:
-            out += f"來源盤的{self.counts(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
+            out += f"來源盤的{each(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
         if missed:
-            out += f"來源盤的{self.counts(missed)}夾了兩次沒夾到，還在粉盤上；擺正後選等補料會再試。"
+            out += f"來源盤的{each(missed)}夾了兩次沒夾到，還在粉盤上；擺正後選等補料會再試。"
         return out
 
     @staticmethod

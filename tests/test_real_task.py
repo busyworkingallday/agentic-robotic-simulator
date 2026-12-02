@@ -333,7 +333,7 @@ def test_an_out_of_reach_block_is_not_tried_and_the_question_says_so():
     q = s.task.ex.question
     assert q["kind"] == "shortage" and q["out_of_reach"] == {"red": 1}
     assert not [r for r in s.task.ex.results if r["skill"] == "pick"]
-    assert "夾不到的位置" in Words(load("configs/chat.yaml")["colors"]).question(q)
+    assert "來源盤的紅色有 1 顆在夾不到的位置" in Words(load("configs/chat.yaml")["colors"]).question(q)
     h.cmd_task_answer(id=q["id"], choice="wait")
     time.sleep(0.05)
     h.cmd_fake_scene("remove", "red")
@@ -355,7 +355,7 @@ def test_a_block_missed_twice_is_named_in_the_question_and_tried_again_after_wai
     assert run_until(s, lambda: s.task.ex.question is not None)
     q = s.task.ex.question
     assert q["kind"] == "shortage" and q["missed"] == {"red": 1}
-    assert "夾了兩次沒夾到，還在粉盤上" in Words(load("configs/chat.yaml")["colors"]).question(q)
+    assert "來源盤的紅色有 1 顆夾了兩次沒夾到，還在粉盤上" in Words(load("configs/chat.yaml")["colors"]).question(q)
     h.cmd_task_answer(id=q["id"], choice="wait")          # straightened: the same block is tried again
     assert run_until(s, lambda: s.task.ex.state == "done")
     assert s.task.ex.ledger.delivered == {"red": 1}
