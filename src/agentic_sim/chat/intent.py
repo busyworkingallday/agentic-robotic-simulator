@@ -626,8 +626,12 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             args["color"] = c
         if choice == "place_at":
             xy = intent.get("xy")
-            said = re.findall(r"-?\d+(?:\.\d+)?", unicodedata.normalize("NFKC", text))
-            if (not xy or len(xy) != 2) and len(said) == 2:   # 「放到 0.30, 0.05 的位置」: the model left xy out (S-023)
+            t = unicodedata.normalize("NFKC", text)
+            said = re.findall(r"(?<![\d.])-?\d*\.?\d+(?![\d.])", t)
+            # 「放到 0.30, 0.05 的位置」: the model left xy out (S-023). Only a pair that reads as metres on the table:
+            # 「30 公分、5 公分」「問題 1，放到第 2 格」 are not coordinates (still asked)
+            if (not xy or len(xy) != 2) and len(said) == 2 and all(abs(float(n)) < 1 for n in said) \
+                    and not re.search(r"公分|釐米|厘米|毫米|cm|mm|第|格|排|號|問題", t, re.I):
                 xy = said
             if not xy or len(xy) != 2:
                 return Action("say", "要放到哪裡？請給桌面座標（公尺），例如 0.30 0.05。", intent=k, reply="ask",
