@@ -1123,6 +1123,11 @@ def test_keep_answered_with_the_whole_order_is_sent():
         assert "要保留嗎" in agent.handle("改成兩顆藍色")[0] and not srv.sent
         agent.handle("保留")
         assert [{k: s[k] for k in ("counts", "mode")} for s in srv.sent] == [sent]
+    srv = StubServer(dict(ST))           # S-024 (Codex): only a plain keep, right after the keep question
+    agent = ChatAgent(srv, ReplayLLM([I("order_total", [("blue", 2)]), I("stop")]), CFG)
+    agent.handle("改成兩顆藍色")
+    agent.handle("保留但先別動")
+    assert not srv.sent
 
 
 def test_a_colour_missing_from_the_last_look_is_looked_for_again_before_saying_no():
