@@ -190,6 +190,8 @@ ASKING = re.compile(r"嗎|了沒|[?？]|幾|多少")
 # 「先不要繼續」「不能開始，我的手還在裡面」 at the standby: the reply is that the arm keeps waiting, whatever intent the
 # model picked (D-002; a stop got how to stop the arm). Only the reply: go_now alone decides a continue.
 NOT_YET = re.compile(r"不|(?<!了)沒(?!問題)|未|別(?!的)|勿|等|暫停|慢")
+# 「隨便」 to the shortage question: the user did not choose, and the program does not choose for them (D-002, S-026)
+INDIFFERENT = re.compile(r"(隨便|隨意|隨你|無所謂)[啦吧囉喔啊]?(都可以|都行|都好)?")
 # a chat reply promising a motion: the chat never moves the arm, an order does
 PROMISE = re.compile(r"(好的|沒問題|馬上|立刻|正在|我來|我會|這就).{0,8}(夾|拿|放|送|搬|移|加快|放慢|減慢|轉|開|關|停|調)")
 # a reply claiming a look the program did not take (「我重新確認桌面」): only the 看桌面 tool looks
@@ -468,6 +470,8 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
                 and not (k == "answer" and q)) or \
                 (going and k != "stop" and (not asking or k.startswith("order"))):   # 「還沒好，可以繼續夾藍色嗎？」
             return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
+    if q and q.get("kind") == "shortage" and INDIFFERENT.fullmatch(re.sub(r"[\s，,。.！!～~]", "", text)):
+        return ask("這個要請你選，我不會替你決定。" + words.question(q))
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
     if tray:       # target = the tray, plus what is in the hand, being set down, or delivered (so the need is the tray)

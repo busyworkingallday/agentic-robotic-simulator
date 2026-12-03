@@ -887,6 +887,8 @@ def test_guards_for_the_phrasings_the_q4_model_got_wrong_every_time():
     a = plan(I("order_total", [("yellow", 1)]), short, W, 8, "用黃的")
     assert (a.cmd, a.args) == ("task_answer", {"id": 2, "choice": "substitute", "color": "yellow"})
     assert plan(I("order_add", [("yellow", 1)]), short, W, 8, "再加一顆黃色").cmd == "task_order"
+    a = plan(I("chat", reply="好的，我會隨機選擇一個動作來處理目前的缺料狀況。"), short, W, 8, "隨便")    # S-026
+    assert a.kind == "say" and a.reply == "ask" and "我不會替你決定" in a.text and "隨機" not in a.text
     a = plan(I("order_pick", [("blue", 1)], pick_ref="nearest"), DONE, W, 8, "第二顆藍色")
     assert a.kind == "say" and a.reply == "ask" and "最左邊" in a.text
     d = carry_pick_ref(I("order_set", [("blue", 1)], pick_ref=None), "藍色", "我要最左邊那顆", W)
