@@ -527,6 +527,8 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
                       or CORRECTION.search(text)))
     if again:
         k, intent = "order_add", {**intent, "intent": "order_add"}
+    if k == "order_add" and not any(n > 0 for n in target.values()):    # no order yet: 「藍色兩顆，再加一個紅的」 is
+        k, intent = "order_total", {**intent, "intent": "order_total"}    # the whole order (D-002, S-025)
     if k in ("order_total", "order_add", "order_set"):
         guard = ambiguity(text, intent, st, words, context)
         if guard:

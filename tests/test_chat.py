@@ -45,6 +45,9 @@ def test_plan_total_add_set():
     assert (a.kind, a.cmd, a.args) == ("send", "task_order", {"counts": {"red": 1, "blue": 2}, "mode": "total"})
     a = plan(I("order_add", [("blue", 1)]), ST, W, 8)
     assert a.args == {"counts": {"blue": 1}, "mode": "add"}
+    none = dict(ST, ledger=dict(ST["ledger"], target={}))   # S-025: no order yet, an addition is the whole order
+    a = plan(I("order_add", [("blue", 2), ("red", 1)]), none, W, 8, "藍色兩顆，再加一個紅的")
+    assert a.args == {"counts": {"blue": 2, "red": 1}, "mode": "total"}
     st = dict(ST, ledger=dict(ST["ledger"], target={"red": 1, "blue": 2}))
     a = plan(I("order_set", [("blue", 3)]), st, W, 8)       # only blue changes, applied by the executor (mode set)
     assert a.args == {"counts": {"blue": 3}, "mode": "set"} and a.text == "好的，藍色改為 3 顆，其他顏色不變。"
