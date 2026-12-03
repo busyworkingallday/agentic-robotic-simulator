@@ -190,6 +190,7 @@ ASKING = re.compile(r"嗎|了沒|[?？]|幾|多少")
 # 「先不要繼續」「不能開始，我的手還在裡面」 at the standby: the reply is that the arm keeps waiting, whatever intent the
 # model picked (D-002; a stop got how to stop the arm). Only the reply: go_now alone decides a continue.
 NOT_YET = re.compile(r"不|(?<!了)沒(?!問題)|未|別(?!的)|勿|等|暫停|慢")
+ENDS = re.compile(r"結束|停止|停下|停掉|關掉|關機|緊急")      # 「不要再做了，結束任務」: how to stop / end is the answer
 # 「隨便」 to the shortage question: the user did not choose, and the program does not choose for them (D-002, S-026)
 INDIFFERENT = re.compile(r"(隨便|隨意|隨你|無所謂)[啦吧囉喔啊]?(都可以|都行|都好)?")
 # a chat reply promising a motion: the chat never moves the arm, an order does
@@ -467,7 +468,7 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         if going and go_now(text, words) and not asking:   # also when the model said stop (12/03: 「可以了」「我好了」)
             return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
         if (NOT_YET.search(text) and not (k.startswith("order") and said_colors(text, words))
-                and not (k == "answer" and q)) or \
+                and not (k == "answer" and q) and not (k == "stop" and ENDS.search(text))) or \
                 (going and k != "stop" and (not asking or k.startswith("order"))):   # 「還沒好，可以繼續夾藍色嗎？」
             return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
     if q and q.get("kind") == "shortage" and INDIFFERENT.fullmatch(re.sub(r"[\s，,。.！!～~]", "", text)):
