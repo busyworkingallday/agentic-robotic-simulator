@@ -70,6 +70,8 @@ def test_plan_answers_are_bound_to_the_open_question():
     assert "過期" in plan(I("answer", question_id=2, choice="return"), st, W, 8).text
     assert plan(I("answer", question_id=3, choice="substitute"), st, W, 8).kind == "say"   # not an option here
     assert plan(I("answer", question_id=3, choice="place_at"), st, W, 8).kind == "say"     # no xy: ask
+    a = plan(I("answer", question_id=3, choice="place_at"), st, W, 8, "放到 0.30, 0.05 的位置")   # S-023: xy left out
+    assert a.args["xy"] == [0.3, 0.05]
     a = plan(I("answer", question_id=3, choice="place_at", xy=[0.3, 0.05]), st, W, 8)
     assert a.args["xy"] == [0.3, 0.05]
     q2 = {"id": 4, "kind": "shortage", "options": ["substitute", "reduce", "wait"], "missing": {"blue": 1}}
