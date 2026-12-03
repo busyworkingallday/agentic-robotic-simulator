@@ -208,6 +208,7 @@ NOT_ALL = re.compile(r"不要|不用|不拿|取消|別|嗎|[?？]")           # 
 COUNT_SAID = re.compile(rf"([{NUM_CHARS}]+)\s*[顆個塊]")
 ANY_COLOR = re.compile(rf"[{COLOR_CHARS}粉黑白灰棕褐金銀咖]")       # any colour word, also one outside the palette
 ASKS_COLOR = re.compile(r"顏色|哪一?種|哪些")
+KEEP_SAID = re.compile(r"(要|都|全部|就)?保留[^，,。！!？?]{0,6}[。！!]?")    # the answer to KEEP_Q (「保留」「保留紅色」)
 KEEP_Q = "要保留嗎？"       # the program's question about the order's other colours (ambiguity); see asked_context
 # While the shortage question is open, an order naming one substitute colour is the answer (answers_shortage)
 ADDS = re.compile(r"再|加|多|另外")                              # 「再加一顆黃色」: an order of its own
@@ -295,7 +296,26 @@ def said_count(text: str) -> int | None:
     found = COUNT_SAID.findall(text)
     if len(found) != 1:
         return None
-    n = found[0].translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    return _number(found[0])
+
+
+def said_counts(text: str, words) -> dict:
+    """Colour -> count as the user said them (「改成兩藍」「兩顆藍色」「藍色兩顆」); colours without a count are left out."""
+    pairs = sorted(((w, c) for c, v in words.cfg.items() for w in v.get("words", [])), key=lambda x: -len(x[0]))
+    names = list(words.cfg)
+    by_word = dict(pairs)
+    t = re.sub("|".join(re.escape(w) for w, _ in pairs), lambda m: chr(0xE000 + names.index(by_word[m.group(0)])),
+               re.sub(r"\s", "", text))
+    out = {}
+    for m in re.finditer(rf"([{NUM_CHARS}]+)[顆個塊]?([\ue000-\ue0ff])|([\ue000-\ue0ff])[色的]?([{NUM_CHARS}]+)[顆個塊]", t):
+        n = _number(m.group(1) or m.group(4))
+        if n is not None:
+            out[names[ord(m.group(2) or m.group(3)) - 0xE000]] = n
+    return out
+
+
+def _number(n: str) -> int | None:
+    n = n.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
     if n.isdigit():
         return int(n)
     if len(n) == 2 and n[0] == "十" and n[1] in ZH_NUM:
@@ -473,6 +493,13 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     simple = simple_order(text, words, context) if k in ("reject", "clarify") and not q else None
     if simple:     # 「幫我夾紅色」 after a finished order, 「深綠」 to 「哪種綠色？」: refused / asked again every time (12/02)
         k, intent = "order_set", {**intent, "intent": "order_set", "items": [{"color": simple, "count": 1}]}
+    asked = (context or "").split("\n")
+    keep_at = max((i for i, x in enumerate(asked) if KEEP_Q in x), default=0)
+    if keep_at and KEEP_SAID.fullmatch(text.strip()) and not (k.startswith("order") and _items(intent)):
+        kept = said_counts(asked[keep_at - 1], words)     # 「改成兩藍」→「原本的紅色要保留嗎？」→「保留」 (S-024: the
+        if kept:                                          # GGUF model asked back): the colours it changed, mode set
+            k, intent = "order_set", {**intent, "intent": "order_set",
+                                      "items": [{"color": c, "count": n} for c, n in kept.items()]}
     if k == "order_pick" and set(_items(intent)) == {"plush"}:   # one plush: no position to choose (「拿狗狗給我」)
         k, intent = "order_total", {**intent, "intent": "order_total", "items": [{"color": "plush", "count": 1}],
                                     "pick_ref": None}

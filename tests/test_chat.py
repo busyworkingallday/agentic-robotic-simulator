@@ -1107,7 +1107,9 @@ def test_keep_answered_with_the_whole_order_is_sent():
     """「改成兩顆藍色」 → the program asks 「原本的紅色要保留嗎？」 → 「保留」. The model may give the whole order back
     (red 3, blue 2): red is the colour the question was about, not a guess."""
     for second, sent in ((I("order_total", [("red", 3), ("blue", 2)]), {"counts": {"red": 3, "blue": 2}, "mode": "total"}),
-                         (I("order_set", [("blue", 2)]), {"counts": {"blue": 2}, "mode": "set"})):
+                         (I("order_set", [("blue", 2)]), {"counts": {"blue": 2}, "mode": "set"}),
+                         (I("clarify", reply="好的，紅色保留。那藍色需要幾顆呢？"),        # S-024, the GGUF model
+                          {"counts": {"blue": 2}, "mode": "set"})):
         srv = StubServer(dict(ST))
         agent = ChatAgent(srv, ReplayLLM([I("order_total", [("blue", 2)]), second]), CFG)
         assert "要保留嗎" in agent.handle("改成兩顆藍色")[0] and not srv.sent
