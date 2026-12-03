@@ -484,7 +484,7 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
                 and not (k == "answer" and q) and not (k == "stop" and ENDS.search(text))) or \
                 (going and k != "stop" and (not asking or k.startswith("order"))):   # 「還沒好，可以繼續夾藍色嗎？」
             return info("好的，手臂繼續待命。處理好了再說「好了，繼續」。")
-    if q and q.get("kind") == "shortage" and INDIFFERENT.fullmatch(re.sub(r"[\s，,。.！!～~]", "", text)):
+    if q and q.get("kind") == "shortage" and INDIFFERENT.fullmatch(re.sub(r"[\s，,。.！!～~…⋯、]", "", text)):
         return ask("這個要請你選，我不會替你決定。" + words.question(q))
     reply = plain_reply(reply, words)
     tray = take_all(text, intent, st, words, context)
