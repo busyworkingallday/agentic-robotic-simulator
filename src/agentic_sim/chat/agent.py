@@ -55,6 +55,7 @@ class ChatAgent:
         self.history: list = []
         self.prev_text = ""        # the user's previous turn (a colour-only follow-up of a position pick)
         self.asked = ""            # the user's words while the system asks back (intent.asked_context)
+        self.order_rev = None      # ledger revision when this chat last sent an order; unchanged = still queued
         self.transcript: list = []
         self.events_seen = 0
         self.session = uuid.uuid4().hex[:8]
@@ -81,6 +82,14 @@ class ChatAgent:
         except Exception:  # noqa: BLE001
             return False
         return True
+
+    def _queued(self, st: dict) -> dict:
+        """The state, marked when the order this chat sent is not applied yet (the executor paused: the ledger
+        still shows the old order, or none). plan() then keeps an addition an addition (S-025)."""
+        if self.order_rev is not None and (st.get("ledger") or {}).get("revision", 0) == self.order_rev:
+            return {**st, "order_queued": True}
+        self.order_rev = None
+        return st
 
     @staticmethod
     def _key(st: dict):
@@ -146,7 +155,7 @@ class ChatAgent:
             shown = self.q_shown
         self.turn += 1
         rec = {"turn": self.turn, "t": round(self.clock(), 3), "user": text, "shown": shown, "attempts": []}
-        st = self.state()
+        st = self._queued(self.state())
         out = []
         drop_context = False
         for attempt in range(2):
@@ -189,7 +198,7 @@ class ChatAgent:
             if (act.kind == "say" and act.reply == "reject" and attempt == 0 and not st.get("active")
                     and NOT_SEEN.match(act.text) and self._rescan()):
                 a["rescanned"] = True             # the last look is old (the real arm, 12/02): look again first
-                st = self.state()
+                st = self._queued(self.state())
                 continue
             if act.kind != "send":
                 if act.followup and q:
@@ -214,7 +223,7 @@ class ChatAgent:
                     out = self._new_question(st2, shown)
                     drop_context = True
                     break
-                st = st2
+                st = self._queued(st2)
                 if attempt == 0:
                     continue
                 a["action"], a["reply"] = "say", "ask"
@@ -233,6 +242,8 @@ class ChatAgent:
                 out = [f"系統沒有接受這個命令，帳本沒有改變（{e}）。"]
                 break
             a["sent"] = {"cmd": act.cmd, "args": act.args, "request_id": rid, "response": res}
+            if act.cmd == "task_order":
+                self.order_rev = (st.get("ledger") or {}).get("revision", 0)
             if act.cmd == "task_answer":
                 self.followup = self.need_choice = None
             out = [act.text]

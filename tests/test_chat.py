@@ -48,6 +48,12 @@ def test_plan_total_add_set():
     none = dict(ST, ledger=dict(ST["ledger"], target={}))   # S-025: no order yet, an addition is the whole order
     a = plan(I("order_add", [("blue", 2), ("red", 1)]), none, W, 8, "藍色兩顆，再加一個紅的")
     assert a.args == {"counts": {"blue": 2, "red": 1}, "mode": "total"}
+    w = FakeWorld(["red", "blue"])          # (Codex) the first order still queued (paused): the next one adds to it
+    agent = ChatAgent(FakeServer(w), ReplayLLM([I("order_total", [("red", 1)]), I("order_add", [("blue", 1)])]), CFG)
+    agent.handle("我要一顆紅色")
+    agent.handle("再加一顆藍色")
+    w.step()
+    assert w.ex.ledger.target == {"red": 1, "blue": 1}
     st = dict(ST, ledger=dict(ST["ledger"], target={"red": 1, "blue": 2}))
     a = plan(I("order_set", [("blue", 3)]), st, W, 8)       # only blue changes, applied by the executor (mode set)
     assert a.args == {"counts": {"blue": 3}, "mode": "set"} and a.text == "好的，藍色改為 3 顆，其他顏色不變。"
