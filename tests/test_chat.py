@@ -847,8 +847,9 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
                          ("可以繼續夾吧", "clarify")):      # 12/03: these sent task_continue; only a plain go-ahead does
         a = plan(I(intent, reply="好的。"), wait, W, 8, said)
         assert a.kind == "say" and "待命" in a.text
-    a = plan(I("stop"), wait, W, 8, "不能開始，我的手還在裡面")      # the model's stop is kept: how to stop the arm
-    assert a.kind == "say" and "暫停" in a.text
+    for said in ("不能開始，我的手還在裡面", "先不要繼續", "還沒"):     # D-002: a not-yet keeps waiting, also as a stop
+        assert plan(I("stop", reply="好的，已暫停作業。"), wait, W, 8, said).text.startswith("好的，手臂繼續待命")
+    assert "暫停" in plan(I("stop"), wait, W, 8, "停！").text           # a plain stop: how to stop the arm
     for said in ("可以了", "我好了"):        # 12/03, qwen3.5:9b said stop for these: a plain go-ahead still goes on
         assert plan(I("stop", reply="好的，我將停止操作。"), wait, W, 8, said).cmd == "task_continue"
     assert plan(I("stop"), wait, W, 8, "可以繼續夾吧").kind == "say"
