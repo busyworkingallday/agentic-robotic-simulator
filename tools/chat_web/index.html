@@ -294,7 +294,9 @@ body:not(.devinfo) .usage { display: none !important; }
 .slots .slot.light { color: #222; }
 .slots .lbl2 { color: var(--muted); font-size: 12px; margin-right: 2px; }
 /* a question in the log: one line pointing at the card (the card holds the full text); click for the text */
-.row.qref .bubble { cursor: pointer; padding: 5px 12px; font-size: 13.5px; }
+.row.qref .bubble { padding: 5px 12px; font-size: 13.5px; }
+.row.qref .bubble .qhead { cursor: pointer; }
+.row.qref .bubble .lead { margin-bottom: 3px; }
 .row.qref .bubble .full { display: none; }
 .row.qref.open .bubble .full { display: block; margin-top: 4px; }
 /* 展示模式 (projector): larger text, developer and tool bits hidden */
@@ -500,15 +502,28 @@ function addRow(kind, text) {
       }
     }
     const qm = kind !== "user" && text.match(/（問題 (\d+)）\s*$/);
-    if (qm) {                // the card above holds the question: the log keeps one line, click for the full text
+    const body = text.replace(/^\[系統\]\s*/, "").trim();
+    const known = qm && qtexts[qm[1]];
+    // L-008: only the question itself is folded (the card above holds it); what the chat said before it
+    // (「這個要請你選，我不會替你決定。」「沒有這個選項。」) stays in view. A reply whose question text the page
+    // does not know is shown whole; a report of the question itself is folded whole, as before.
+    const lead = known && body.endsWith(known) ? body.slice(0, body.length - known.length).trim() : "";
+    if (qm && kind === "system" && !lead) qtexts[qm[1]] = body;
+    if (qm && (lead || kind === "system" || body === known)) {
       row.classList.add("qref");
       b.textContent = "";
+      if (lead) {
+        const l = document.createElement("div");
+        l.className = "lead"; l.textContent = lead;
+        b.appendChild(l);
+      }
       const head = document.createElement("span");
+      head.className = "qhead";
       head.textContent = `❓ 問題 ${qm[1]}（題目在上方，點這裡看全文）`;
       const full = document.createElement("div");
-      full.className = "full"; full.textContent = text.replace(/^\[系統\]\s*/, "");
+      full.className = "full"; full.textContent = lead ? known : body;
       b.append(head, full);
-      b.onclick = () => row.classList.toggle("open");
+      head.onclick = () => row.classList.toggle("open");
     }
     row.appendChild(b);
     log.insertBefore(row, thinkingEl);
@@ -541,10 +556,12 @@ function foldMap(question) {
   else if (!question && mapFolded) { m.open = true; mapFolded = false; }
 }
 
+const qtexts = {};               // question id -> its text (card, or the report of the question): folded in the log
 function showQuestion(text, qid, quick) {
   const box = $("question");
   foldMap(!!text);
   if (!text) { box.hidden = true; displayed(null); return; }
+  qtexts[qid] = text.trim();
   $("qtext").textContent = text;
   const q = $("qquick");
   q.innerHTML = "";
