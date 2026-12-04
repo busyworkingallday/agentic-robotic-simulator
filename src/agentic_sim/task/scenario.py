@@ -12,6 +12,9 @@ events (skill phases, verified deliveries, questions), and the checks evaluated 
     - when: {event: question, kind: held_item}
       after_s: 2.0
       answer: {choice: return}                    # or {choice: substitute, color: yellow}, {choice: place_at, xy: [..]}
+    - when: {event: answer, choice: wait}
+      after_s: 3.0
+      restock: true                               # restock scenarios: the same action as the chat page's 補料 tool
   checks:
     - {final_placement: {red: 1, blue: 2}}
     - ...
@@ -37,12 +40,15 @@ def _match(when: dict, e: dict) -> bool:
                 and (when.get("nth") is None or e.get("nth") == int(when["nth"])))
     if kind == "question":
         return e["kind"] == "question" and (when.get("kind") is None or e.get("qkind") == when["kind"])
+    if kind == "answer":
+        return e["kind"] == "answer" and (when.get("choice") is None or e.get("choice") == when["choice"])
     raise ValueError(f"unknown trigger event {kind!r}")
 
 
 class TaskScenario:
-    def __init__(self, spec: dict, executor, log=print):
+    def __init__(self, spec: dict, executor, log=print, restock=None):
         self.spec, self.ex, self.log = spec, executor, log
+        self.restock = restock        # agentic_sim.task.restock.RestockDirector (restock scenarios)
         self.name = spec["name"]
         self.timeout = float(spec.get("timeout_s", 150))
         self.events_spec = list(spec.get("events", []))
@@ -110,6 +116,12 @@ class TaskScenario:
                 self.ex.answer(qid, choice, **a)
                 self.applied.append((t, i, {"answer": {"id": qid, "choice": choice, **a}}))
                 self.log(f"scenario: answer Q{qid} {choice} {a} at t={t:.3f}")
+            if ev.get("restock"):
+                from agentic_sim.task.restock import RestockRefused
+                try:
+                    self.applied.append((t, i, {"restock": self.restock.request("scenario")}))
+                except RestockRefused as e:
+                    self.applied.append((t, i, {"restock_refused": str(e)}))
 
     # ---- per frame (before the executor step) -------------------------------------------------------------
     def step(self, obs):

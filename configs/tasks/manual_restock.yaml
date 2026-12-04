@@ -1,0 +1,20 @@
+# Manual restock (MuJoCo): the pink tray starts with blue only; red x2 and yellow x1 are held back off the table.
+# Order red from the chat ("我要一顆紅色"): the executor finds no red and asks; answer 等補料, then press the page's
+# 補料 tool (refused unless the arm waits at home with an empty, open gripper). The three blocks go into the tray at
+# once at their layout poses; the executor sees them at its next look (1 s) and must take one red only. Blue and
+# yellow lie nearer the base than either red. Simulator truth (snapshot observations), not the cameras; the hand
+# placing the blocks is not modelled. tests/test_restock.py runs the same scene with the order and answers scripted.
+#   bash ~/.claude/skills/open-sim/scripts/open_sim.sh up ...   (ARS_TASK=configs/tasks/manual_restock.yaml)
+#   uv run tools/chat_web.py --backend mujoco --load --task configs/tasks/manual_restock.yaml
+name: manual_restock
+blocks: [blue, blue, yellow, red, red]   # layout slots 0-4 of lab_20261120 (slot 2, yellow, is nearest the base)
+restock:
+  batch: [2, 3, 4]                       # yellow, red, red: off the table until 補料
+task:
+  observation: {snapshot: true}          # choose only from storage observations; "wait" looks again every 1 s
+timeout_s: 1800                          # simulated seconds; the order comes from the chat
+checks:                                  # the first two assume the order 「一顆紅色」; restock checks are added
+  - {final_placement: {red: 1}}
+  - {max_displacement: {blocks: [0, 1], mm: 3.0}}
+  - no_drop
+  - skills_ok

@@ -50,7 +50,7 @@ class TaskRunner:
                  scenario: str | None = None, event_log: str | None = None, task_cfg: str = TASK_CONFIG,
                  world_ops=None, teleop_path: str = "configs/teleop.yaml"):
         """world_ops: the session's scene operations (remove_block / place_block / block_pose), needed by finals
-        scenarios (agentic_sim.task.finals)."""
+        scenarios (agentic_sim.task.finals) and restock scenarios (agentic_sim.task.restock)."""
         cfg = load(task_cfg)
         spec = load_scenario(scenario) if scenario else None
         finals = spec is not None and "finals" in spec
@@ -68,7 +68,13 @@ class TaskRunner:
                       init_pos=[np.asarray(p, float) for p in block_init_pos], home=np.asarray(ctrl.p.home_ee, float),
                       slots=[list(map(float, s)) for s in cfg["placement_slots"]])
         self.ex = TaskExecutor(ctrl, world, cfg, dt, log=log, event_log=event_log)
-        self.scenario = TaskScenario(spec, self.ex, log) if spec is not None else None
+        self.restock = None
+        if spec is not None and "restock" in spec:   # manual restock experiment (agentic_sim.task.restock)
+            if world_ops is None:
+                raise ValueError("restock scenarios need the session's scene operations (MuJoCo session)")
+            from agentic_sim.task.restock import RestockDirector
+            self.restock = RestockDirector(spec, self.ex, world_ops, log)
+        self.scenario = TaskScenario(spec, self.ex, log, restock=self.restock) if spec is not None else None
         self.scenario_path = scenario
         self.finals = None
         if finals:
@@ -85,6 +91,8 @@ class TaskRunner:
     def step(self, obs: Obs):
         if self.finals is not None:
             self.finals.step(obs)
+        if self.restock is not None:
+            self.restock.step(obs)
         if self.scenario is not None:
             self.scenario.step(obs)
         self.ex.step(obs)
@@ -101,6 +109,10 @@ class TaskRunner:
             res["passed"] = sum(c["ok"] for c in res["checks"])
             res["checks_total"] = len(res["checks"])
             res["finals"] = self.finals.record()
+        if self.restock is not None:
+            res["checks"] += self.restock.checks()
+            res["passed"] = sum(c["ok"] for c in res["checks"])
+            res["checks_total"] = len(res["checks"])
         return res
 
     def close(self):

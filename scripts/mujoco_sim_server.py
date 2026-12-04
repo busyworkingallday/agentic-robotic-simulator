@@ -182,6 +182,14 @@ class MujocoServer(TaskCommands):
         st["experiment"] = self.experiment.name
         return st
 
+    def cmd_scene_restock(self):
+        """Restock scenario: put the held-back blocks into the storage tray (refused unless the arm waits for them)."""
+        self._require_session()
+        task = self.session.task
+        if task is None or task.restock is None:
+            raise RuntimeError("this scene has no blocks held back for a restock (load a restock scenario)")
+        return task.restock.request("tool")
+
     def cmd_run_acceptance(self, scenario):
         if self._job_running():
             raise RuntimeError(f"acceptance run {self.job['scenario']} is in progress")

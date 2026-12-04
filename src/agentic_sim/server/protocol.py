@@ -40,6 +40,7 @@ COMMANDS = {
     "jog_hold": {"vx": (int, False), "vy": (int, False), "vz": (int, False), "vyaw": (int, False)},   # mm/s, deg/s
     "jog_release": {},
     "fake_scene": {"op": (str, True), "color": (str, True), "xy": (list, False)},
+    "scene_restock": {},      # MuJoCo restock scenario (agentic_sim.task.restock): the held-back blocks go in at once
     # task executor (issue #5): orders, answers, state; the executor takes the arm on the first order
     # request_id (optional): a retried request with the same id takes effect once (transport retries)
     "task_order": {"counts": (dict, True), "mode": (str, False), "request_id": (str, False), "pick": (dict, False)},

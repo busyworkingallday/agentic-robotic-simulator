@@ -67,6 +67,8 @@ TOOLS = [
      "confirm": "手臂會從停放位走到起姿，之後用鍵盤移動夾爪（W/S 前後、A/D 左右、R/F 上下、Q/E 轉腕、O/C 張閉）。"
                 "按「結束」自動回停放位。開始前確認工作區淨空，有人可以隨時按暫停。確定？",
      "desc": "用鍵盤移動夾爪、張閉；結束時自動回停放位"},
+    {"name": "restock", "label": "補料", "kind": "run", "needs": "restock",
+     "desc": "補料實驗：把預留的方塊一次放進粉盤（缺料、手臂在停放位等補料時）"},
     {"name": "pause", "label": "暫停手臂", "kind": "run", "desc": "手臂停在原處（和頂列按鈕相同）"},
     {"name": "resume", "label": "繼續手臂", "kind": "run", "desc": "暫停後接著做"},
     {"name": "order", "label": "下單（方塊，程式夾取）", "kind": "insert", "text": "我要兩顆紅色、一顆藍色，藍色先放",
@@ -94,7 +96,8 @@ def route(text: str, tools: list) -> str | None:
 
 
 def tools_for(backend: str, cfg: dict) -> list:
-    has = {"pick_by_position": bool(cfg.get("pick_by_position")), "plush": "plush" in (cfg.get("colors") or {})}
+    has = {"pick_by_position": bool(cfg.get("pick_by_position")), "plush": "plush" in (cfg.get("colors") or {}),
+           "restock": bool(cfg.get("restock_tool"))}
     return [{k: v for k, v in t.items() if k not in ("real", "needs")} for t in TOOLS
             if (backend == "real" or not t.get("real")) and has.get(t.get("needs"), True)]
 
@@ -306,6 +309,12 @@ class WebChat:
                 self.put("scene", scene=self.scene)
             seen = f"D455 剛看到：粉盤 {w.counts(r.get('storage'))}，米盤 {w.counts(r.get('placement'))}。"
             return [seen + ("" if r.get("clear", True) else f"（看不清：{r.get('reason')}）")]
+        if name == "restock":
+            try:
+                r = self._control("scene_restock")
+            except RemoteError as e:      # refused: nothing was put in (the reason, without the server's prefix)
+                return [f"[系統] 現在不能補料：{str(e).split('RestockRefused: ')[-1]}"]
+            return [f"[系統] 補料完成：粉盤放進 {w.counts(r['restocked'])}。手臂下一次看備料盤時會看到。"]
         if name == "continue":
             try:
                 self._control("task_continue")
@@ -545,6 +554,16 @@ class Boot:
         b.append({"seq": len(b), "kind": kind, **data})
 
 
+def task_copy(path: str) -> str:
+    """A copy of the scenario under outputs/chat_task/ (the simulator writes its event log and result next to it)."""
+    import shutil
+    out = os.path.join("outputs", "chat_task", time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(out, exist_ok=True)
+    dst = os.path.join(out, os.path.basename(path))
+    shutil.copyfile(path, dst)
+    return dst
+
+
 def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
     from chat import Link, versions
     boot = Boot(app_ref)
@@ -559,11 +578,13 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
         if a.load:
             colors = a.block_colors.split(",") if a.block_colors else None
             opts = {"block_colors": colors, "blocks": len(colors)} if colors else {}
+            if a.task:
+                opts = {"task": task_copy(a.task)}
             Link(a.backend, "chat-web-load")("load_experiment", name=a.experiment, options=opts)
         app = WebChat(lambda name: Link(a.backend, name), llm, cfg, a.backend)
         app.log = list(app_ref["boot"])          # keep the start-up messages and their seq numbers
         if a.load:
-            app.lines([f"[系統] 已載入 {a.experiment}：{a.block_colors or '預設積木'}"])
+            app.lines([f"[系統] 已載入 {a.experiment}：" + (f"情境 {a.task}" if a.task else a.block_colors or "預設積木")])
         app.put("status", text="準備模型中…")
         dt = app.agent.warmup()
         info = versions(llm, app.agent.call)
@@ -589,6 +610,8 @@ def main(argv=None) -> int:
     ap.add_argument("--load", action="store_true", help="(re)load the experiment first (fresh scene, no task)")
     ap.add_argument("--experiment", default="lab_20261120")
     ap.add_argument("--block-colors", default=None, help="with --load: colour name per block, comma-separated")
+    ap.add_argument("--task", default=None, help="with --load: task scenario (configs/tasks/*.yaml); its blocks, "
+                    "and for a restock scenario the page's 補料 tool")
     ap.add_argument("--base-url", default=None, help="model service URL (default: configs/chat.yaml llm.base_url)")
     ap.add_argument("--model", default=None, help="served model name (default: configs/chat.yaml llm.model)")
     ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to open the page from another device on the LAN")
@@ -605,6 +628,10 @@ def main(argv=None) -> int:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:
         cfg["llm"]["model"] = a.model
+    if a.task:
+        if not a.load:
+            ap.error("--task needs --load")
+        cfg["restock_tool"] = "restock" in load(a.task)
     app_ref = {"app": None, "boot": []}
     stop = threading.Event()
     threading.Thread(target=start, args=(a, cfg, app_ref, stop), daemon=True).start()
