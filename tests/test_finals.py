@@ -24,6 +24,7 @@ from agentic_sim.config import load, v  # noqa: E402
 from agentic_sim.kinematics import So101Chain  # noqa: E402
 from agentic_sim.scene_layout import trays, yaw_quat  # noqa: E402
 from agentic_sim.task.finals import layout, resolve  # noqa: E402
+from agentic_sim.task.ledger import Ledger  # noqa: E402
 from agentic_sim.task.runner import TaskRunner  # noqa: E402
 from agentic_sim.teleop.ee_target import load_controller  # noqa: E402
 from test_task import DT, FakeWorld  # noqa: E402
@@ -83,7 +84,12 @@ def test_a_shortage_is_skipped_and_reported_and_the_run_finishes(tmp_path):
     assert w.placed() == {"red": 1, "blue": 1}
     ev = next(e for e in w.ex.events if e["kind"] == "shortage_skipped")
     assert ev["missing"] == {"red": 1} and w.ex.ledger.snapshot().get("short") == {"red": 1}
-    assert Words(load("configs/chat.yaml")["colors"]).event(ev) == "缺 紅色 1 個／已跳過"
+    words = Words(load("configs/chat.yaml")["colors"])
+    assert words.event(ev) == "缺 紅色 1 個／已跳過"
+    replayed = Ledger.replay([e for e in w.ex.ledger.events])
+    assert replayed.snapshot().get("short") == {"red": 1}
+    done = next(e for e in w.ex.events if e["kind"] == "task_done")
+    assert "缺 紅色 1 個／已跳過" in words.event(done)
     fin = res["finals"]
     assert fin["removed"] and fin["standby"]["ok"] and not fin["restocked"]
 

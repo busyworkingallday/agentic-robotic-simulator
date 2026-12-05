@@ -465,11 +465,12 @@ def first_color(text: str, words) -> str | None:
 
 
 def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_delivered: bool = False,
-         context: str = "") -> Action:
+         context: str = "", no_restock_wait: bool = False) -> Action:
     """keep_delivered (no_return): once an order is complete, a new full order (「深綠」「要黃藍深綠」) only sets the
     colours it names; what is already in the beige tray still counts instead of becoming an over-delivery that
     nobody takes back. 「總共／全部／只要…」 still replaces the whole order. context: the user's words while the
-    system was asking back (asked_context), for guessed_colors."""
+    system was asking back (asked_context), for guessed_colors. no_restock_wait: confirmations say a shortage is
+    reported and skipped, not that the program will ask."""
     from agentic_sim.task.ledger import Ledger
     k = intent.get("intent")
     reply = (intent.get("reply") or "").strip()[:200]
@@ -605,13 +606,15 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
                             f"或改需求把它算進去。）")
         missing = [c for c, n in items.items() if n > 0 and c not in scene]
         if missing:
+            then = "沒有就會回報缺料並跳過" if no_restock_wait else "沒有就會問你"
             confirm += (f"（相機上次沒看到{'、'.join(words.item(c) for c in missing)}，取料前會再看一次，"
-                        f"沒有就會問你。）")
+                        f"{then}。）")
         gap = {c: hw for c, hw in stock_gap(new, st).items() if c not in missing}
         if gap:    # said before the arm starts; the order goes out as it is (the tray may have changed since)
             have = "、".join(f"{words.color(c)} {h} 顆" for c, (h, w) in gap.items())
             lack = "、".join(f"{words.color(c)} {w - h} 顆" for c, (h, w) in gap.items())
-            confirm += (f"（備料盤目前只看到{have}，這張單會缺{lack}。先送有的，取料前會再看一次，還缺就會問你；"
+            then = "還缺就會回報缺料並跳過" if no_restock_wait else "還缺就會問你"
+            confirm += (f"（備料盤目前只看到{have}，這張單會缺{lack}。先送有的，取料前會再看一次，{then}；"
                         f"想現在改，直接說新的數量。）")
         return Action("send", confirm, "task_order", {"counts": items, "mode": mode}, k)
     if k == "order_pick":

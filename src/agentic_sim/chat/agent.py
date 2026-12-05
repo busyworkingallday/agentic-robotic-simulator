@@ -49,7 +49,7 @@ class ChatAgent:
         pick = self.pick = bool(cfg.get("pick_by_position", False))   # order_pick: off = the measured schema
         no_return = bool(cfg.get("no_return", False))      # hold / removed answers: off = the measured schema
         self.free_chat = bool(cfg.get("free_chat", False))  # chat intent + tray counts: off = the measured prompt
-        no_restock_wait = bool(cfg.get("no_restock_wait", False))  # real arm / finals: no wait＝等補料
+        no_restock_wait = self.no_restock_wait = bool(cfg.get("no_restock_wait", False))
         self.keep_delivered = no_return                     # nothing is taken back: a new order adds to a done one
         self.schema = schema(self.palette, self.max_count, pick, no_return, self.free_chat, no_restock_wait)
         self.system = system_prompt(cfg["colors"], self.max_count, pick, no_return, self.free_chat, no_restock_wait)
@@ -170,7 +170,8 @@ class ChatAgent:
                 break
             try:
                 data = carry_pick_ref(rep.data, text, self.prev_text, self.words) if self.pick else rep.data
-                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered, self.asked)
+                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered, self.asked,
+                           self.no_restock_wait)
             except (KeyError, TypeError, ValueError) as e:   # schema-valid but unusable output
                 rec["attempts"].append({"state": self._key(st), "model_output": rep.data, "failure": "format",
                                         "error": f"{type(e).__name__}: {e}"})

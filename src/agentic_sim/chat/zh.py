@@ -31,6 +31,10 @@ class Words:
         items = [(c, n) for c, n in (d or {}).items() if n]
         return "、".join(f"{self.color(c)} {n}" for c, n in items) if items else empty
 
+    def skipped(self, missing: dict) -> str:
+        """{'red': 1} -> '缺 紅色 1 個／已跳過'."""
+        return "缺 " + "、".join(f"{self.color(c)} {n} 個" for c, n in (missing or {}).items()) + "／已跳過"
+
     def short(self, c: str) -> str:
         """'紅色' -> '紅' (finals wording: 一藍一紅)."""
         z = self.color(c)
@@ -123,8 +127,10 @@ class Words:
         if k == "task_done":
             seen, led = e.get("placement") or {}, e["ledger"]["delivered"]
             unseen = {c: n - seen.get(c, 0) for c, n in led.items() if n > seen.get(c, 0)}
+            short = (e.get("ledger") or {}).get("short") or {}
             return (f"完成：放置盤有 {self.counts(seen)}，帳本核對過的交付是 {self.counts(led)}。"
-                    + (f"相機在米盤沒看到：{self.counts(unseen)}（被拿走了，或認不出來）。" if unseen else ""))
+                    + (f"相機在米盤沒看到：{self.counts(unseen)}（被拿走了，或認不出來）。" if unseen else "")
+                    + (self.skipped(short) + "。" if short else ""))
         if k == "order_rejected":
             return f"異常：需求沒有套用，帳本維持原樣（{e.get('reason', '')}）。"
         if k == "answer_rejected":
@@ -141,7 +147,7 @@ class Words:
             return (f"[進度] ⚠ {self.item(e['color'])}夾了 {e.get('attempts')} 次都沒夾到，先跳過、改夾別顆"
                     f"（它還在粉盤，俯視圖橘框）。")
         if k == "shortage_skipped":
-            return "缺 " + "、".join(f"{self.color(c)} {n} 個" for c, n in e["missing"].items()) + "／已跳過"
+            return self.skipped(e["missing"])
         if k == "skill_done":      # 12/02: one short line in the motion timeline instead of 「異常：pick 動作失敗（missed）」
             return "[進度] ⚠ " + self.failure(e)
         return None
@@ -189,6 +195,8 @@ class Words:
             parts.append(f"還要：{self.counts(led['need'])}")
         if led.get("over"):
             parts.append(f"多交待取回：{self.counts(led['over'])}")
+        if led.get("short"):
+            parts.append(self.skipped(led["short"]))
         h = st.get("holding")
         parts.append(f"手上：{self.color(h['color'])}" if h else "手上：沒有")
         state = {"running": "進行中", "waiting": "等待中", "done": "已完成", "idle": "待命"}.get(st.get("state"), "")

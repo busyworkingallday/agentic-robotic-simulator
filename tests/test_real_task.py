@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from agentic_sim.real_task.arm import FakeArm  # noqa: E402
 from agentic_sim.real_task.session import RealHandler, RealSession  # noqa: E402
 from agentic_sim.real_task.tracker import Tracker  # noqa: E402
+from agentic_sim.task.ledger import Ledger  # noqa: E402
 
 FINALS = [{"color": "blue", "x": 0.20, "y": 0.10}, {"color": "blue", "x": 0.26, "y": 0.18},
           {"color": "red", "x": 0.22, "y": 0.15}, {"color": "yellow", "x": 0.30, "y": 0.12}]
@@ -295,7 +296,12 @@ def test_a_short_colour_is_skipped_reported_and_never_asked_about():
     assert st["ledger"]["delivered"] == {"red": 1, "blue": 1} and st["ledger"]["short"] == {"red": 1}
     e = next(e for e in ex.events if e["kind"] == "shortage_skipped")
     assert e["missing"] == {"red": 1}
-    assert "缺 紅色 1 個／已跳過" in Words(load("configs/chat.yaml")["colors"]).event(e)
+    words = Words(load("configs/chat.yaml")["colors"])
+    assert "缺 紅色 1 個／已跳過" in words.event(e)
+    assert Ledger.replay(ex.ledger.events).snapshot().get("short") == {"red": 1}
+    done = next(x for x in ex.events if x["kind"] == "task_done")
+    assert "缺 紅色 1 個／已跳過" in words.event(done)
+    assert "缺 紅色 1 個／已跳過" in words.status(st)
 
 
 def test_a_slot_placed_into_stays_taken_when_a_look_misses_its_block():

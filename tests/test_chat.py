@@ -830,6 +830,14 @@ def test_no_restock_wait_drops_wait_from_the_schema_and_prompt():
     assert "等補料" not in on.system and "wait＝" not in on.system
 
 
+def test_no_restock_wait_confirmations_do_not_promise_to_ask():
+    a = plan(I("order_total", [("dark_green", 1)]), DONE, W, 8, "深綠", keep_delivered=True, no_restock_wait=True)
+    assert "沒有就會回報缺料並跳過" in a.text and "會問你" not in a.text
+    st = dict(EMPTY_ST, storage={"red": 2, "blue": 3, "yellow": 2}, placement={})
+    a = plan(I("order_total", [("red", 4), ("blue", 1)]), st, W, 8, "四顆紅色、一顆藍色", no_restock_wait=True)
+    assert "還缺就會回報缺料並跳過" in a.text and "會問你" not in a.text
+
+
 DONE = {"active": True, "colors_in_scene": ["blue", "red", "yellow"], "state": "done",
         "ledger": {"revision": 2, "target": {"yellow": 1, "blue": 1}, "delivered": {"yellow": 1, "blue": 1},
                    "need": {}, "over": {}},
@@ -929,6 +937,12 @@ def test_finals_notes_for_a_dropped_delivered_colour_and_an_unseen_delivery():
     assert "紅色 1 已經在米盤，手臂不會夾回" in a.text
     e = {"kind": "task_done", "placement": {"blue": 2}, "ledger": {"delivered": {"blue": 2, "light_green": 1}}}
     assert "相機在米盤沒看到：淺綠色 1" in W.event(e)
+    e = {"kind": "task_done", "placement": {"red": 1, "blue": 1},
+         "ledger": {"delivered": {"red": 1, "blue": 1}, "short": {"red": 1}}}
+    assert W.event(e).endswith("缺 紅色 1 個／已跳過。")
+    assert "缺 紅色 1 個／已跳過" in W.status({"active": True, "state": "done",
+        "ledger": {"revision": 2, "target": {"red": 1, "blue": 1}, "delivered": {"red": 1, "blue": 1},
+                   "need": {}, "over": {}, "short": {"red": 1}}, "holding": None})
 
 
 def test_colours_the_user_never_named_are_asked_back():

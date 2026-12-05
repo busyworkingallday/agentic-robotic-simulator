@@ -500,6 +500,7 @@ class TaskExecutor:
             # finals and the real arm (TRC 2026): never ask or wait; skip the short items and report them
             self._write(led.skip_short(needed, self.t))
             self._asked_shortage = led.revision
+            self.pins = [p for p in self.pins if p["color"] not in needed]
             self.emit("shortage_skipped", missing=dict(needed), delivered=delivered, **kw, **kw0)
             if self.inventory is not None:
                 self.inventory["stale"] = True
