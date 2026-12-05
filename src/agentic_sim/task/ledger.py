@@ -94,6 +94,7 @@ class Ledger:
         self.revision += 1
         self.target = new
         self.accepted_extra = {}
+        self.short = {}          # skipped counts belong to the previous order
         return self._event(t, "order", mode=mode, counts=counts)
 
     def skip_short(self, missing: dict, t: float) -> dict:

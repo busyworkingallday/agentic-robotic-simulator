@@ -94,6 +94,17 @@ def test_a_shortage_is_skipped_and_reported_and_the_run_finishes(tmp_path):
     assert fin["removed"] and fin["standby"]["ok"] and not fin["restocked"]
 
 
+def test_a_new_order_clears_previous_short():
+    led = Ledger()
+    led.set_order({"red": 2}, "total", 0.0)
+    led.verified("red", 1, 1.0, 0)
+    led.skip_short({"red": 1}, 2.0)
+    assert led.short == {"red": 1} and Ledger.replay(led.events).short == {"red": 1}
+    led.set_order({"red": 1}, "total", 3.0)
+    assert led.short == {} and "short" not in led.snapshot()
+    assert "short" not in Ledger.replay(led.events).snapshot()
+
+
 def test_roles_are_read_from_the_scene_not_fixed(tmp_path):
     w = FinalsWorld(tmp_path, roles=("purple", "orange", "dark_green"), seed=21)
     w.run(lambda w: w.runner.done, max_s=300.0)

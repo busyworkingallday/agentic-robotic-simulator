@@ -45,7 +45,7 @@ def scenario(roles, seed: int, answer: str | None = None, perception: str = "cam
     spec["finals"]["roles"] = {"shortage": a, "priority": b, "substitute": c}
     spec["finals"]["layout"]["seed"] = int(seed)
     spec["finals"]["answer"] = answer
-    spec["name"] = (f"finals_{a}_{b}_{c}_s{seed}_{answer or 'chat'}" + ("" if perception == "camera" else "_truth")
+    spec["name"] = (f"finals_{a}_{b}_{c}_s{seed}" + ("" if perception == "camera" else "_truth")
                     + ("_moved" if move_substitute else ""))
     return spec
 
@@ -197,13 +197,19 @@ def main():
         r, b, c = (zh.get(x, x) for x in roles)
         print(f"[finals] 場景 {path}：粉盤 {r}×2、{b}、{c}。在聊天下單，例如「我要兩{r}一{b}，{b}先放」；"
               f"完成後事件紀錄與結果寫在場景檔旁邊。")
+        chat_cfg = load("configs/chat.yaml")
+        chat_cfg["no_restock_wait"] = True    # shortage is skipped, so confirmations must not promise to ask
+        chat_path = os.path.splitext(path)[0] + ".chat.yaml"
+        with open(chat_path, "w") as f:
+            yaml.safe_dump(chat_cfg, f, sort_keys=False, allow_unicode=True)
         cmd = [sys.executable, "tools/lab.py", "--backend", "mujoco", "--experiment", experiment,
-               "--task", path, "--chat-transcript", os.path.splitext(path)[0] + ".chat.jsonl", *a.lab]
+               "--task", path, "--config", chat_path,
+               "--chat-transcript", os.path.splitext(path)[0] + ".chat.jsonl", *a.lab]
         sys.stdout.flush()
         os.execv(cmd[0], cmd)   # lab.py replaces this process: no parent here to kill it mid-cleanup on Ctrl+C
     if a.cmd == "run":
         roles = tuple(a.roles.split(","))
-        r = run_one(scenario(roles, a.seed, a.answer, a.perception, move_substitute=a.move_substitute), a.out, a.video,
+        r = run_one(scenario(roles, a.seed, None, a.perception, move_substitute=a.move_substitute), a.out, a.video,
                     a.extra)
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0 if r["ok"] else 1

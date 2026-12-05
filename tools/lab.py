@@ -178,7 +178,7 @@ class Lab:
     def chat(self, url, name, typing=()):
         if getattr(self.a, "web", False):
             cmd = ["uv", "run", "--quiet", "tools/chat_web.py", "--backend", self.a.backend, "--base-url", url,
-                   "--model", name, "--port", str(self.a.web_port)]
+                   "--model", name, "--port", str(self.a.web_port), "--config", self.a.config]
             if self.a.stt_model:
                 cmd += ["--stt-model", self.a.stt_model]
             p = subprocess.Popen(cmd, cwd=ROOT, env=self.env)
@@ -190,7 +190,7 @@ class Lab:
                 pass
             return p
         cmd = ["uv", "run", "--quiet", "tools/chat_window.py", "--backend", self.a.backend, "--base-url", url,
-               "--model", name]
+               "--model", name, "--config", self.a.config]
         for line in typing:
             cmd += ["--type", line]
         if getattr(self.a, "chat_transcript", None):
@@ -228,6 +228,7 @@ def main(argv=None) -> int:
     ap.add_argument("--backend", choices=list(SERVERS), default="mujoco")
     ap.add_argument("--model", choices=list(MODELS), default="q4")
     ap.add_argument("--experiment", default="lab_20261120")
+    ap.add_argument("--config", default="configs/chat.yaml", help="chat layer config (passed to the chat window or page)")
     ap.add_argument("--blocks", type=int, default=None, help="number of blocks (default: the scene's count)")
     ap.add_argument("--block-colors", default=None, help="colour name per block, comma-separated (sets the count)")
     ap.add_argument("--wrist-lens", choices=["real", "pinhole"], default=None,
