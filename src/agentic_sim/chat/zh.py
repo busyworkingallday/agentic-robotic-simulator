@@ -62,27 +62,15 @@ class Words:
             missing = "、".join(f"{NUM.get(n, n)}{self.short(c)}" for c, n in (q.get("missing") or {}).items())
             refill = "、".join(self.short(c) for c in (q.get("missing") or {}))
             head = f"{done}已放好，" if done else ""
-            return (f"{head}還缺{missing}。{self.far(q)}要換成{self.short(cands[0])}的，還是等你補{refill}？（問題 {q['id']}）")
+            return (f"{head}還缺{missing}。要換成{self.short(cands[0])}的，還是等你補{refill}？（問題 {q['id']}）")
         if k == "shortage":       # the choices the question really has (the finals: substitute / wait only)
             ways = [w for o, w in (("substitute", "換成其他顏色"), ("reduce", "減少數量"), ("wait", "等補料"))
                     if o in q.get("options", [])]
-            gone = self.far(q) or "來源盤已經沒有了。"
+            gone = "來源盤已經沒有了。"
             return (f"已交付 {self.counts(q.get('delivered'))}，還缺 {self.counts(q.get('missing'))}，{gone}"
                     f"來源盤剩下：{self.counts(q.get('available'))}。要{'、'.join(ways[:-1]) + '，還是' if len(ways) > 1 else ''}"
                     f"{ways[-1] if ways else '怎麼處理'}？（問題 {q['id']}）")
         return f"{q.get('text', '')}（問題 {q.get('id')}）"
-
-    def far(self, q: dict) -> str:
-        """The real arm: blocks of a missing colour outside the safe grasp zone (not tried; 12/02)."""
-        far, missed = q.get("out_of_reach") or {}, q.get("missed") or {}
-        each = lambda d: "、".join(      # noqa: E731  「紫色有 1 顆」 (「紫色 1在夾不到的位置」 ran together, 12/03)
-            f"{self.color(c)}有 {n} {'個' if self.cfg.get(c, {}).get('object') else '顆'}" for c, n in d.items() if n)
-        out = ""
-        if far:
-            out += f"來源盤的{each(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
-        if missed:
-            out += f"來源盤的{each(missed)}夾了兩次沒夾到，還在粉盤上；擺正後選等補料會再試。"
-        return out
 
     @staticmethod
     def failure(e: dict) -> str:
@@ -151,7 +139,9 @@ class Words:
                     f"已從需求拿掉這一顆。{more}")
         if k == "block_skipped":
             return (f"[進度] ⚠ {self.item(e['color'])}夾了 {e.get('attempts')} 次都沒夾到，先跳過、改夾別顆"
-                    f"（它還在粉盤，俯視圖橘框；擺正後說「看一下桌面」會再試）。")
+                    f"（它還在粉盤，俯視圖橘框）。")
+        if k == "shortage_skipped":
+            return "缺 " + "、".join(f"{self.color(c)} {n} 個" for c, n in e["missing"].items()) + "／已跳過"
         if k == "skill_done":      # 12/02: one short line in the motion timeline instead of 「異常：pick 動作失敗（missed）」
             return "[進度] ⚠ " + self.failure(e)
         return None

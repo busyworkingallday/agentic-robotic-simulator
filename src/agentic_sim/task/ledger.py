@@ -24,6 +24,7 @@ class Ledger:
         self.delivered: dict = {}       # colour -> verified count in the placement tray
         self.accepted_extra: dict = {}  # colour -> over-delivery the user approved ("deliver anyway")
         self.uncertain: dict = {}       # colour -> outcomes that could not be verified
+        self.short: dict = {}           # colour -> count skipped for shortage (cumulative; autonomous real arm)
         self.events: list = []
 
     # ---- queries ------------------------------------------------------------------------
@@ -51,9 +52,12 @@ class Ledger:
 
     def snapshot(self) -> dict:
         nz = lambda d: {k: v for k, v in d.items() if v}  # noqa: E731
-        return {"revision": self.revision, "target": dict(self.target), "delivered": nz(self.delivered),
+        snap = {"revision": self.revision, "target": dict(self.target), "delivered": nz(self.delivered),
                 "need": self.needed(), "over": self.overs(), "accepted_extra": nz(self.accepted_extra),
                 "uncertain": nz(self.uncertain), "done": self.done()}
+        if self.short:
+            snap["short"] = dict(self.short)
+        return snap
 
     # ---- changes ------------------------------------------------------------------------
     def _event(self, t: float, kind: str, **data) -> dict:
@@ -92,6 +96,17 @@ class Ledger:
         self.accepted_extra = {}
         return self._event(t, "order", mode=mode, counts=counts)
 
+    def skip_short(self, missing: dict, t: float) -> dict:
+        """Colours that are short are not waited for: lower their target by the missing count and record it."""
+        missing = {str(c): int(n) for c, n in missing.items() if int(n) > 0}
+        self.revision += 1
+        new = dict(self.target)
+        for c, n in missing.items():
+            new[c] = new.get(c, 0) - n
+            self.short[c] = self.short.get(c, 0) + n
+        self.target = {c: n for c, n in new.items() if n > 0}
+        return self._event(t, "short_skipped", missing=dict(missing))
+
     def verified(self, color: str, delta: int, t: float, block: int | None = None) -> dict:
         """A placement (+1) or a retrieval (-1) confirmed by observation."""
         self.delivered[color] = self.delivered.get(color, 0) + int(delta)
@@ -118,6 +133,8 @@ class Ledger:
                 led.set_order(e["counts"], e["mode"], e["t"])
             elif k == "verified":
                 led.verified(e["color"], e["delta"], e["t"], e.get("block"))
+            elif k == "short_skipped":
+                led.skip_short(e["missing"], e["t"])
             elif k == "accept_extra":
                 led.accept_extra(e["color"], e["n"], e["t"])
             elif k == "uncertain":

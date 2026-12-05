@@ -43,7 +43,7 @@ def test_tracker_keeps_ids_and_takes_restocked_blocks():
     assert t.colors == ["red", "red"] and t.tray == [None, "storage"]
 
 
-def test_finals_order_on_the_real_adapter_delivers_asks_on_shortage_and_substitutes():
+def test_finals_order_on_the_real_adapter_delivers_and_skips_a_colour_that_ran_short():
     arm = FakeArm(FINALS, seconds=0.01)
     s = RealSession(arm, log=lambda *a: None)
     h = RealHandler(s, fake=True)
@@ -55,22 +55,18 @@ def test_finals_order_on_the_real_adapter_delivers_asks_on_shortage_and_substitu
         if e["kind"] == "verified" and not removed and sum(e["ledger"]["delivered"].values()) == 2:
             removed.append(arm.remove("blue"))
     s.task.ex.hooks.append(take_last_blue)
-    assert run_until(s, lambda: s.task.ex.question is not None)
-    q = h.cmd_task_state()["question"]
-    assert q["kind"] == "shortage" and q["missing"] == {"blue": 1} and "yellow" in q["substitute_candidates"]
-    seq = s.task.ex.delivery_seq
-    assert seq == ["red", "blue"]                    # red first (the order's first colour), then a blue
-    h.cmd_task_answer(id=q["id"], choice="substitute", color="yellow")
     assert run_until(s, lambda: s.task.ex.state == "done")
+    assert s.task.ex.question is None
+    assert s.task.ex.delivery_seq == ["red", "blue"]    # red first (the order's first colour), then a blue
     st = h.cmd_task_state()
-    assert st["ledger"]["delivered"] == {"red": 1, "blue": 1, "yellow": 1}
-    assert st["placement"] == {"red": 1, "blue": 1, "yellow": 1} and st["storage"] == {}
+    assert st["ledger"]["delivered"] == {"red": 1, "blue": 1} and st["ledger"]["short"] == {"blue": 1}
+    assert st["placement"] == {"red": 1, "blue": 1} and st["storage"] == {"yellow": 1}
     assert arm.at_park()
     ev = h.cmd_task_events(since=0)["events"]
     assert [e["skill"] for e in ev if e["kind"] == "skill_start" and e["skill"] in ("pick", "place")] == \
-        ["pick", "place"] * 3
-    # each delivery lands in its own slot
-    xs = sorted((round(b["x"], 2), round(b["y"], 2)) for b in arm.blocks)
+        ["pick", "place"] * 2
+    assert [e["missing"] for e in ev if e["kind"] == "shortage_skipped"] == [{"blue": 1}]
+    xs = sorted((round(b["x"], 2), round(b["y"], 2)) for b in arm.blocks)   # each delivery lands in its own slot
     assert len(set(xs)) == 3
 
 
@@ -83,20 +79,15 @@ def test_between_blocks_the_arm_looks_from_the_start_pose_and_parks_only_at_the_
     assert arm.log.count("grasp") == 3 and arm.log[-1] == "park" and "park" not in arm.log[:-1]
 
 
-def test_a_missed_grasp_is_retried_and_waiting_for_a_restock_picks_the_new_block():
+def test_a_missed_grasp_is_retried_and_the_missing_second_red_is_skipped():
     arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01, misses=["red"])
     s = RealSession(arm, log=lambda *a: None)
     h = RealHandler(s, fake=True)
     h.cmd_task_order(counts={"red": 2}, mode="total")
-    assert run_until(s, lambda: s.task.ex.question is not None)
-    assert s.task.ex.ledger.delivered == {"red": 1}
-    assert [r["status"] for r in s.task.ex.results if r["skill"] == "pick"][:2] == ["failed", "succeeded"]
-    q = s.task.ex.question
-    h.cmd_task_answer(id=q["id"], choice="wait")
-    time.sleep(0.05)
-    h.cmd_fake_scene("add", "red", [0.28, 0.20])     # the operator restocks a red
     assert run_until(s, lambda: s.task.ex.state == "done")
-    assert s.task.ex.ledger.delivered == {"red": 2}
+    assert s.task.ex.question is None and s.task.ex.ledger.delivered == {"red": 1}
+    assert [r["status"] for r in s.task.ex.results if r["skill"] == "pick"][:2] == ["failed", "succeeded"]
+    assert s.task.ex.ledger.short == {"red": 1}
 
 
 def test_finals_standby_waits_for_the_operator_before_looking_again():
@@ -113,8 +104,8 @@ def test_finals_standby_waits_for_the_operator_before_looking_again():
     arm.remove("blue")                                # the shortage colour is taken away at standby
     assert h.cmd_task_state()["waiting_operator"]
     h.cmd_task_continue(request_id="chat-1")                 # the chat's 「好了，繼續」 carries a request id
-    assert run_until(s, lambda: ex.question is not None)
-    assert ex.question["kind"] == "shortage" and ex.question["missing"] == {"blue": 1}
+    assert run_until(s, lambda: ex.state == "done")
+    assert ex.question is None and ex.ledger.short == {"blue": 1}      # the shortage is skipped, not asked about
     assert "waiting_operator" in kinds(s) and "standby_reached" in kinds(s)
 
 
@@ -289,14 +280,22 @@ def test_a_block_skipped_after_misses_is_tried_again_after_continue():
     assert Words(load("configs/chat.yaml")["colors"]).event(rt[0]).startswith("計時：這一輪交付 3 顆")
 
 
-def test_a_shortage_question_parks_the_arm_before_anyone_restocks():
-    """11/30: between blocks the arm rests at the start pose; a shortage question waited there with torque on."""
-    arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01)
+def test_a_short_colour_is_skipped_reported_and_never_asked_about():
+    """TRC 2026: full autonomy. Red 2 + blue 1 with one red on the table: the rest is finished, the shortage reported."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}, {"color": "blue", "x": 0.26, "y": 0.18}], seconds=0.01)
     s = RealSession(arm, log=lambda *a: None)
     h = RealHandler(s, fake=True)
-    h.cmd_task_order(counts={"red": 1, "blue": 1}, mode="total")
-    assert run_until(s, lambda: s.task.ex.question is not None and s.task.ex.skill is None and arm.at_park())
-    assert s.task.ex.question["kind"] == "shortage"
+    h.cmd_task_order(counts={"red": 2, "blue": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done", timeout=20.0)
+    ex = s.task.ex
+    assert ex.question is None and arm.at_park()
+    st = h.cmd_task_state()
+    assert st["ledger"]["delivered"] == {"red": 1, "blue": 1} and st["ledger"]["short"] == {"red": 1}
+    e = next(e for e in ex.events if e["kind"] == "shortage_skipped")
+    assert e["missing"] == {"red": 1}
+    assert "缺 紅色 1 個／已跳過" in Words(load("configs/chat.yaml")["colors"]).event(e)
 
 
 def test_a_slot_placed_into_stays_taken_when_a_look_misses_its_block():
@@ -321,41 +320,32 @@ def test_a_slot_placed_into_stays_taken_when_a_look_misses_its_block():
     assert len(starts) == 4 and len(set(starts)) == 4          # four deliveries, four different slots
 
 
-def test_an_out_of_reach_block_is_not_tried_and_the_question_says_so():
-    """12/02: a dark green 42 cm out was tried twice (IK 無解), then the question said the tray had none left."""
+def test_an_out_of_reach_block_is_not_tried_and_is_skipped_as_short():
+    """12/02: a dark green 42 cm out was tried twice (IK 無解); now: no question, skipped and reported."""
     from agentic_sim.chat.zh import Words
     from agentic_sim.config import load
     arm = FakeArm([{"color": "red", "x": 0.40, "y": 0.10}], seconds=0.01)      # REACH_M 0.35
     s = RealSession(arm, log=lambda *a: None)
     h = RealHandler(s, fake=True)
     h.cmd_task_order(counts={"red": 1}, mode="total")
-    assert run_until(s, lambda: s.task.ex.question is not None)
-    q = s.task.ex.question
-    assert q["kind"] == "shortage" and q["out_of_reach"] == {"red": 1}
-    assert not [r for r in s.task.ex.results if r["skill"] == "pick"]
-    assert "來源盤的紅色有 1 顆在夾不到的位置" in Words(load("configs/chat.yaml")["colors"]).question(q)
-    h.cmd_task_answer(id=q["id"], choice="wait")
-    time.sleep(0.05)
-    h.cmd_fake_scene("remove", "red")
-    h.cmd_fake_scene("add", "red", [0.24, 0.12])     # the operator moves it inside the line
     assert run_until(s, lambda: s.task.ex.state == "done")
-    assert s.task.ex.ledger.delivered == {"red": 1}
-    slots = h.cmd_task_state()["slots"]                 # the chat map's beige slots
-    assert slots[0] == {"name": "P1", "color": "red"} and all(x["color"] is None for x in slots[1:])
+    ex = s.task.ex
+    assert ex.question is None and not [r for r in ex.results if r["skill"] == "pick"]
+    e = next(e for e in ex.events if e["kind"] == "shortage_skipped")
+    assert e["missing"] == {"red": 1} and e["out_of_reach"] == {"red": 1}
+    assert ex.ledger.short == {"red": 1} and "缺 紅色 1 個／已跳過" in Words(load("configs/chat.yaml")["colors"]).event(e)
 
 
-def test_a_block_missed_twice_is_named_in_the_question_and_tried_again_after_wait():
-    """12/02: after two misses the question said the tray had no blue left, while the blue still lay there."""
+def test_a_block_missed_twice_is_skipped_as_short_without_a_question():
+    """12/02: after two misses the block is skipped; the arm does not wait for it to be straightened."""
     from agentic_sim.chat.zh import Words
     from agentic_sim.config import load
     arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01, misses=["red", "red"])
     s = RealSession(arm, log=lambda *a: None)
     h = RealHandler(s, fake=True)
     h.cmd_task_order(counts={"red": 1}, mode="total")
-    assert run_until(s, lambda: s.task.ex.question is not None)
-    q = s.task.ex.question
-    assert q["kind"] == "shortage" and q["missed"] == {"red": 1}
-    assert "來源盤的紅色有 1 顆夾了兩次沒夾到，還在粉盤上" in Words(load("configs/chat.yaml")["colors"]).question(q)
-    h.cmd_task_answer(id=q["id"], choice="wait")          # straightened: the same block is tried again
     assert run_until(s, lambda: s.task.ex.state == "done")
-    assert s.task.ex.ledger.delivered == {"red": 1}
+    ex = s.task.ex
+    e = next(e for e in ex.events if e["kind"] == "shortage_skipped")
+    assert ex.question is None and e["missing"] == {"red": 1} and ex.ledger.short == {"red": 1}
+    assert ex.ledger.delivered == {} and "缺 紅色 1 個／已跳過" in Words(load("configs/chat.yaml")["colors"]).event(e)

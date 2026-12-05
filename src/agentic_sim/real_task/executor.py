@@ -9,8 +9,9 @@ only what touches the world is replaced:
                own slot P0 (configs/real_plush.json) and is picked by the arm's plush_method: the program grasp across
                the head ("program", default) or its ACT policy ("act", with a checkpoint)
 
-Always the finals settings: snapshot observations (choices only from the last look, taken at park), shortage
-options substitute / wait, no_return (nothing is taken back; a held block the order no longer needs is delivered or
+Always the finals settings: snapshot observations (choices only from the last look, taken at park), full autonomy
+(a short colour is never asked about or waited for: the missing items are skipped, the rest is finished and the
+shortage is reported), no_return (nothing is taken back; a held block the order no longer needs is delivered or
 held until removed on site).
 """
 
@@ -50,7 +51,6 @@ def real_task_config(arm, path: str = "configs/task.yaml", standby_after: int | 
     cfg["standby_after"] = standby_after
     cfg["no_return"] = True
     cfg["observation"] = {**(cfg.get("observation") or {}), "snapshot": True}
-    cfg["shortage"] = {**cfg["shortage"], "options": ["substitute", "wait"]}
     cfg["standby"] = {**(cfg.get("standby") or {}), "observe_after_s": 0.2}
     cfg["placement_slots"] = [list(map(float, s)) for s in arm.slots]
     return cfg
@@ -72,35 +72,41 @@ class RealTaskExecutor(TaskExecutor):
         self.standby_after = self.standby_cfg = cfg.get("standby_after")
         self.round_base, self.round_done = 0, True     # deliveries before this round; the last round finished
         self.retryable: set = set()     # blocks skipped after missed grasps: they still lie in the tray
-        self.park_pending = False       # a shortage question is open and the empty arm is not at park
         self.placed: list = []          # slot targets this task has placed into (occupied for the whole task)
         self.waiting_operator = False
         self.hooks.append(self._standby_hook)
 
-    def step(self, obs):
-        if self.park_pending and self.skill is None and self.question is not None:
-            from agentic_sim.task.skills import Home
-            self.park_pending = False             # the planner waits on the open question: park it from here
-            state = self.state
-            self._start(Home, purpose="park")
-            self.state = state
-        return super().step(obs)
+    def _ask_shortage(self, needed: dict):
+        """No human in the loop: the short items are skipped (ledger target lowered, shortage recorded), the rest is
+        finished, and the arm goes home. No question is created."""
+        self._write(self.ledger.skip_short(needed, self.t))
+        self._asked_shortage = self.ledger.revision
+        far = {}
+        for c in needed:
+            n = sum(not self.reachable(self.block_xy(b)) for b in self.available(c))
+            if n:
+                far[c] = n
+        blocks = (self.inventory or {}).get("blocks", {})
+        missed = {c: n for c in needed if (n := sum(1 for b in blocks.get(c, []) if b in self.skipped
+                                                   and b not in self.delivered_blocks and b != self.holding))}
+        self.emit("shortage_skipped", missing=dict(needed), delivered={c: n for c, n in self.ledger.delivered.items() if n},
+                  **({"out_of_reach": far} if far else {}), **({"missed": missed} if missed else {}))
+        if self.inventory is not None:
+            self.inventory["stale"] = True
 
     def retry_skipped(self):
-        """The operator continued, asked for a look or ordered again: try the blocks skipped after misses once more
-        (they were left in the tray; maybe straightened). A dropped block (uncertain) stays out."""
+        """A new order or a look: try the blocks skipped after misses once more. A dropped block (uncertain) stays
+        out."""
         for b in self.retryable:
             self.skipped.discard(b)
             self.attempts[b] = 0
         self.retryable.clear()
 
     def _standby_hook(self, e: dict):
-        if e["kind"] == "question" and e.get("qkind") == "shortage" and self.holding is None and not self.arm.at_park():
-            self.park_pending = True   # the arm rests at the start pose between blocks: park before anyone restocks
         if e["kind"] == "block_skipped" and e.get("reason") != "dropped":
             self.retryable.add(e["block"])
-        elif e["kind"] == "order" or (e["kind"] == "answer" and e.get("choice") == "wait"):
-            self.retry_skipped()       # 等補料 after misses: the operator may have straightened the block
+        elif e["kind"] == "order":
+            self.retry_skipped()
         if e["kind"] == "task_done":
             self.round_done = True
         elif e["kind"] == "order" and self.round_done:      # a new round: count its deliveries, standby once again
