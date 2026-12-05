@@ -471,7 +471,6 @@ class TaskExecutor:
 
     def _ask_shortage(self, needed: dict):
         led = self.ledger
-        self._asked_shortage = led.revision
         stock = {}
         if self.snapshot_mode:
             for c in (self.inventory or {}).get("blocks", {}):
@@ -483,15 +482,6 @@ class TaskExecutor:
                 if b != self.holding and b not in self.delivered_blocks and b not in self.skipped and self._in(b, "storage"):
                     stock[c] = stock.get(c, 0) + 1
         delivered = {c: n for c, n in led.delivered.items() if n}
-        options = tuple((self.cfg.get("shortage") or {}).get("options") or SHORTAGE_OPTIONS)
-        candidates = [c for c in stock if c not in led.target]
-        txt = ("Delivered " + (", ".join(f"{n} {c}" for c, n in delivered.items()) or "nothing") +
-               "; still missing " + ", ".join(f"{n} {c}" for c, n in needed.items()) +
-               " and none left in the storage tray. Left there: " +
-               (", ".join(f"{n} {c}" for c, n in stock.items()) or "nothing") + ". " +
-               " or ".join({"substitute": "substitute another colour (substitute <colour>)",
-                            "reduce": "reduce the order (reduce)", "wait": "wait for more (wait)"}[o]
-                           for o in options).capitalize() + "?")
         far = {}
         if self.skip_unreachable:
             for c in needed:
@@ -504,16 +494,29 @@ class TaskExecutor:
                     and b not in self.delivered_blocks and b != self.holding) if self.snapshot_mode else 0
             if n:
                 missed[c] = n
-        if missed:
-            kw0 = {"missed": missed}
-        else:
-            kw0 = {}
+        kw0 = {"missed": missed} if missed else {}
+        kw = {"out_of_reach": far} if far else {}
+        if (self.cfg.get("shortage") or {}).get("skip"):
+            # finals and the real arm (TRC 2026): never ask or wait; skip the short items and report them
+            self._write(led.skip_short(needed, self.t))
+            self._asked_shortage = led.revision
+            self.emit("shortage_skipped", missing=dict(needed), delivered=delivered, **kw, **kw0)
+            if self.inventory is not None:
+                self.inventory["stale"] = True
+            return
+        self._asked_shortage = led.revision
+        options = tuple((self.cfg.get("shortage") or {}).get("options") or SHORTAGE_OPTIONS)
+        candidates = [c for c in stock if c not in led.target]
+        txt = ("Delivered " + (", ".join(f"{n} {c}" for c, n in delivered.items()) or "nothing") +
+               "; still missing " + ", ".join(f"{n} {c}" for c, n in needed.items()) +
+               " and none left in the storage tray. Left there: " +
+               (", ".join(f"{n} {c}" for c, n in stock.items()) or "nothing") + ". " +
+               " or ".join({"substitute": "substitute another colour (substitute <colour>)",
+                            "reduce": "reduce the order (reduce)", "wait": "wait for more (wait)"}[o]
+                           for o in options).capitalize() + "?")
         if far:
             q_at = txt.rfind(". ") + 2                 # before the choices
             txt = txt[:q_at] + "Out of reach: " + ", ".join(f"{n} {c}" for c, n in far.items()) + ". " + txt[q_at:]
-            kw = {"out_of_reach": far}
-        else:
-            kw = {}
         self._ask("shortage", txt, options, delivered=delivered, missing=dict(needed), available=stock, **kw, **kw0,
                   substitute_candidates=candidates, delivery_sequence=list(self.delivery_seq),
                   observation=None if self.inventory is None else self.inventory.get("n"))

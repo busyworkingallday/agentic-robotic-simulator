@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Finals whole-order scene in MuJoCo (docs/finals-shortage.md): one run, or the replayable acceptance batch.
 
-  uv run tools/finals.py run --roles blue,red,yellow --seed 11 --answer substitute   # one run, answer injected
-  uv run tools/finals.py run --roles blue,red,yellow --seed 11 --answer wait
-  uv run tools/finals.py batch                         # 3 role sets x 2 seeds x {substitute, wait} = 12 runs
+  uv run tools/finals.py run --roles blue,red,yellow --seed 11     # one run; a shortage is skipped and reported
+  uv run tools/finals.py batch                                     # 3 role sets x 2 seeds = 6 runs
   uv run tools/finals.py batch --sets red,blue,yellow --seeds 5,6 --out outputs/finals/my_batch
-  uv run tools/finals.py chat --roles blue,red,yellow --seed 11     # interactive: order and answer in the chat
-  uv run tools/finals.py report outputs/finals/<run>/*.jsonl         # step timeline of runs
+  uv run tools/finals.py chat --roles blue,red,yellow --seed 11    # interactive: order in the chat
+  uv run tools/finals.py report outputs/finals/<run>/*.jsonl       # step timeline of runs
 
-Roles are shortage A (x2), priority B (x1), substitute C (x1); the order is B x1 then A x2. Every run writes its
-resolved scenario file next to its results, so `scripts/mujoco_ee_teleop.py --task <that file>` replays it exactly.
-Runs open the MuJoCo window (acceptance is watched); --video records only that window.
+Roles are shortage A (x2), priority B (x1), leftover colour C (x1); the order is B x1 then A x2. A shortage is
+skipped and reported, never waited for. Every run writes its resolved scenario file next to its results, so
+`scripts/mujoco_ee_teleop.py --task <that file>` replays it exactly. Runs open the MuJoCo window (acceptance is
+watched); --video records only that window.
 """
 
 from __future__ import annotations
@@ -33,10 +33,8 @@ SCENE = os.environ.get("FINALS_SCENE", "configs/scenes/lab_20261125.yaml")   # 1
 # Acceptance sets: the finals set first (A blue x2, B red, C yellow), then two more over eight palette colours, two preselected seeds each.
 SETS = [("blue", "red", "yellow"), ("purple", "orange", "dark_green"), ("cyan", "yellow", "light_green")]
 SEEDS = {SETS[0]: (11, 12), SETS[1]: (21, 22), SETS[2]: (31, 32)}
-ANSWERS = ("substitute", "wait")
 
-
-def scenario(roles, seed: int, answer: str | None, perception: str = "camera", order: str = "scenario",
+def scenario(roles, seed: int, answer: str | None = None, perception: str = "camera", order: str = "scenario",
              move_substitute: bool = False) -> dict:
     spec = load(BASE)
     if move_substitute:
@@ -111,13 +109,12 @@ def run_one(spec: dict, out: str, video: bool, extra: list) -> dict:
 
 
 STEPS = (("verified", "交付核對"), ("standby_reached", "待命停穩"), ("scene:remove", "場景移除"),
-         ("observation_unclear", "看不清"), ("question", "提問"), ("answer", "回答"), ("scene:restock", "場景補回"),
+         ("observation_unclear", "看不清"), ("shortage_skipped", "缺料已跳過"),
          ("task_done", "結單"))
 
 
 def timeline(jsonl: str) -> list:
-    """The steps of one run from its event log: delivery -> standby -> removal -> observation and question ->
-    answer -> restock or order change -> final ledger."""
+    """The steps of one run from its event log: delivery -> standby -> removal -> shortage skipped -> final ledger."""
     import json as _json
     from agentic_sim.chat.zh import Words
     words = Words(load("configs/chat.yaml")["colors"])
@@ -134,9 +131,7 @@ def timeline(jsonl: str) -> list:
                 detail = {"verified": lambda: f"{e['color']}（帳本 {e['ledger']['delivered']}）",
                           "standby_reached": lambda: f"停穩 {e.get('ok')}，夾爪張開 {e.get('jaw_open')}，qd {e.get('qd_max')}",
                           "scene:remove": lambda: f"{e.get('color')} #{e.get('block')} 於 {e.get('pose')}",
-                          "question": lambda: words.question(e),
-                          "answer": lambda: f"{e.get('choice')} {e.get('color') or ''}",
-                          "scene:restock": lambda: f"{e.get('color')} #{e.get('block')} 至 {e.get('pose')}",
+                          "shortage_skipped": lambda: words.event(e) or str(e.get("missing")),
                           "task_done": lambda: f"帳本 {e['ledger']['delivered']}，米盤 {e.get('placement')}",
                           }.get(key, lambda: e.get("reason", ""))()
                 rows.append((e["t"], name, detail))
@@ -150,10 +145,7 @@ def summary_md(rows: list) -> str:
         lines.append(f"| {roles.get('shortage')}, {roles.get('priority')}, {roles.get('substitute')} | {r.get('seed')} "
                      f"| {r.get('answer')} | {'通過' if r['ok'] else '失敗：' + ', '.join(r.get('failed') or [r.get('error', '')])} "
                      f"| {r.get('passed')}/{r.get('checks')} | {r.get('t_sim')} |")
-    for ans in ANSWERS:
-        sub = [r for r in rows if r.get("answer") == ans]
-        if sub:
-            lines.append(f"\n{ans}: {sum(r['ok'] for r in sub)}/{len(sub)}")
+    lines.append(f"\n通過 {sum(r['ok'] for r in rows)}/{len(rows)}")
     return "\n".join(lines) + "\n"
 
 
@@ -163,11 +155,11 @@ def main():
     one = sub.add_parser("run", help="one run")
     one.add_argument("--roles", default="blue,red,yellow", help="A,B,C: shortage, priority, substitute colours")
     one.add_argument("--seed", type=int, default=11)
-    one.add_argument("--answer", choices=ANSWERS, required=True)
+    one.add_argument("--answer", default=None, help="ignored (kept for old command lines); shortage is skipped")
     one.add_argument("--out", default="outputs/finals/runs")
     one.add_argument("--move-substitute", action="store_true",
                      help="acceptance: once the question is up (before the answer) the scene moves C elsewhere")
-    bat = sub.add_parser("batch", help="the acceptance batch (every set x seed x answer)")
+    bat = sub.add_parser("batch", help="the acceptance batch (every set x seed)")
     bat.add_argument("--sets", default=None, help="role sets 'a,b,c;a,b,c' (default: the three acceptance sets)")
     bat.add_argument("--seeds", default=None, help="seeds for every set, e.g. 5,6 (default: preselected per set)")
     bat.add_argument("--out", default=None)
@@ -223,11 +215,10 @@ def main():
             ap.error(f"a role set needs three different colours: {roles}")
         seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else SEEDS.get(roles, (1, 2))
         for seed in seeds:
-            for ans in ANSWERS:
-                r = run_one(scenario(roles, seed, ans, a.perception), out, a.video, a.extra)
-                rows.append(r)
-                print(f"[finals] {r['name']}: {'ok' if r['ok'] else 'FAILED ' + str(r.get('failed') or r.get('error'))}",
-                      flush=True)
+            r = run_one(scenario(roles, seed, None, a.perception), out, a.video, a.extra)
+            rows.append(r)
+            print(f"[finals] {r['name']}: {'ok' if r['ok'] else 'FAILED ' + str(r.get('failed') or r.get('error'))}",
+                  flush=True)
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(rows, f, ensure_ascii=False, indent=1)
     with open(os.path.join(out, "summary.md"), "w") as f:

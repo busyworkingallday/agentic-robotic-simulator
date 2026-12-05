@@ -48,16 +48,23 @@ CHAT_RULE = """- chat：打招呼、問你是誰、問能做什麼、問桌上�
 NO_RETURN_RULE = """  hold＝停住等人取下／先拿著不要動，removed＝已經取下／拿走了。
 """
 
+WAIT_RULE = "，wait＝等補料"
 
-def schema(palette: list, max_count: int, pick: bool = False, no_return: bool = False, free_chat: bool = False) -> dict:
+
+def schema(palette: list, max_count: int, pick: bool = False, no_return: bool = False, free_chat: bool = False,
+           no_restock_wait: bool = False) -> dict:
     """pick: also the order_pick intent and its pick_ref field (configs/chat.yaml pick_by_position). no_return: also
-    the hold / removed answers. free_chat: also the chat intent. All off, the schema is the one the utterance table
-    was measured with."""
+    the hold / removed answers. free_chat: also the chat intent. no_restock_wait: drop the wait / 等補料 choice
+    (real arm and finals: a shortage is skipped, never waited for). All off, the schema is the one the utterance
+    table was measured with."""
     s = _schema(palette, max_count)
     if not free_chat:
         s["properties"]["intent"]["enum"].remove("chat")
     if no_return:
         s["properties"]["choice"]["anyOf"][0]["enum"] += list(NO_RETURN_CHOICES)
+    if no_restock_wait:
+        enum = s["properties"]["choice"]["anyOf"][0]["enum"]
+        s["properties"]["choice"]["anyOf"][0]["enum"] = [c for c in enum if c != "wait"]
     if not pick:
         s["properties"]["intent"]["enum"].remove("order_pick")
         del s["properties"]["pick_ref"]
@@ -91,9 +98,9 @@ def _schema(palette: list, max_count: int) -> dict:
 
 
 def system_prompt(colors_cfg: dict, max_count: int, pick: bool = False, no_return: bool = False,
-                  free_chat: bool = False) -> str:
+                  free_chat: bool = False, no_restock_wait: bool = False) -> str:
     """pick: add the order_pick rule (configs/chat.yaml pick_by_position); no_return: the hold / removed answers;
-    free_chat: the chat intent. All off, the prompt is the measured one."""
+    free_chat: the chat intent; no_restock_wait: omit wait＝等補料. All off, the prompt is the measured one."""
     p = _system_prompt(colors_cfg, max_count)
     if not free_chat:
         p = p.replace(CHAT_RULE, "")
@@ -101,6 +108,8 @@ def system_prompt(colors_cfg: dict, max_count: int, pick: bool = False, no_retur
         p = p.replace(PICK_RULE, "")
     if not no_return:
         p = p.replace(NO_RETURN_RULE, "")
+    if no_restock_wait:
+        p = p.replace(WAIT_RULE, "")
     return p
 
 
@@ -121,7 +130,7 @@ intent 規則：
 - 使用者回答你的反問時，結合前面的對話決定最後的 order_total／order_set。
 - answer：回答系統目前的問題。question_id 填目前問題的 id，choice 從該問題的 options 選：
   return＝放回原位／放回去，place_at＝放到指定位置（要有座標 xy，單位公尺；沒有座標就 clarify），deliver＝照樣送出／還是放進去，
-  substitute＝換成別的顏色（substitute_color 填顏色），reduce＝減少數量／不用補了，wait＝等補料。
+  substitute＝換成別的顏色（substitute_color 填顏色），reduce＝減少數量／不用補了{WAIT_RULE}。
 {NO_RETURN_RULE}- status：詢問進度、數量、狀態（「現在做到哪」「還差幾顆」）。
 - clarify：意思不清楚、顏色或數量不確定時反問，reply 寫一句繁體中文的問題。「幾顆」「一些」「多一點」沒有說數字，就是數量不確定。數量照使用者說的填，不要自己改小。
 - reject：不是任務需求或系統做不到（例如直接控制手臂往哪裡移動、不在色票裡的顏色、超過 {max_count} 顆），reply 寫一句繁體中文的說明。

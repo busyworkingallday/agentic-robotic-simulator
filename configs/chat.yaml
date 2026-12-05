@@ -19,6 +19,10 @@ pick_by_position: true
 # Finals rule (docs/real-progress.md): the real arm only picks storage -> placement, nothing is taken back. On, the
 # model also gets the hold / removed answers; turn on together with configs/task.yaml no_return.
 no_return: false
+# Real arm and finals (TRC 2026): a shortage is skipped, never waited for. On, the model is not taught wait＝等補料
+# and wait is dropped from the choice enum. tools/chat_web.py and tools/chat.py set this when --backend real.
+# Off (default): the measured prompt, including wait, for ordinary sim and the MuJoCo restock experiment.
+no_restock_wait: false
 # Free questions (「你是誰」「米盤上有什麼」): the chat intent, answered by the model from the task state and the tray
 # counts the camera saw; it never promises a motion. On, the schema and prompt differ from the measured ones.
 free_chat: false

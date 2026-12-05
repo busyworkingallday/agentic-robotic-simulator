@@ -1,21 +1,18 @@
-"""Finals whole-order scene: a shortage in the middle of the order, answered by a substitute colour or a restock.
+"""Finals whole-order scene: a shortage in the middle of the order is skipped and reported (TRC 2026 full autonomy).
 
   name: finals_shortage
   finals:
     roles: {shortage: red, priority: blue, substitute: yellow}   # A x2, B x1, C x1 in the storage tray
     layout: {config: configs/random_blocks_finals.yaml, seed: 1}
     standby_after: 2            # verified deliveries before the standby step
-    answer: substitute          # batch: substitute | wait, injected once the shortage question exists; none: chat
-    answer_after_s: 2.0
-    restock_after_observations: 3
+    # answer / restock_after_observations / move_substitute are unused: the executor no longer asks or waits
   timeout_s: 240
 
 The order is B x1 then A x2 (B first). After the second verified delivery the executor is sent to standby; once it
-reports the arm settled there with an empty, open gripper, the scene removes the A blocks still in the storage tray.
-The executor finds out from its own next observation and asks; it is never told. After "wait", the scene puts one
-removed block back at another legal pose once the executor has looked at the tray `restock_after_observations` times.
-Block IDs are used here only to set the scene up, change it and score it; the executor chooses from observations.
-Scene changes are state-triggered (executor events), never by elapsed time.
+reports the arm settled there with an empty, open gripper, the scene removes the A still in the storage tray.
+The executor finds out from its own next observation, skips the missing A, reports it, and finishes. It never asks
+a human or waits for a restock. Block IDs are used here only to set the scene up, change it and score it; the
+executor chooses from observations. Scene changes are state-triggered (executor events), never by elapsed time.
 """
 
 from __future__ import annotations
@@ -112,7 +109,7 @@ def _yaw_deg(q_wxyz) -> float:
 
 
 class FinalsDirector:
-    """Scene side of the finals run: standby request, removal, (batch) answer, restock, scoring.
+    """Scene side of the finals run: standby request, removal, scoring.
 
     world: object with remove_block(b), place_block(b, xyz, yaw_deg), block_pose(b) -> (xyz, quat_wxyz).
     """
@@ -307,46 +304,24 @@ class FinalsDirector:
             first=verified[0]["color"] if verified else None, expected=b)
         add("standby_before_removal", self.standby_event is not None and self.standby_event["ok"] and bool(self.removed),
             standby=self.standby_event, removed=self.removed)
-        add("one_shortage_question", self.questions == 1, questions=self.questions)
-        q = self.question
-        exp_q = {"missing": {a: 1}, "delivered": {b: 1, a: 1}}
-        add("question_content", q is not None and q.get("missing") == exp_q["missing"]
-            and q.get("delivered") == exp_q["delivered"] and c in (q.get("substitute_candidates") or [])
-            and set(q.get("options", [])) == {"substitute", "wait"}, expected=exp_q, asked=q)
-        t_q = q["t"] if q else None
-        t_ans = self.answer_event["t"] if self.answer_event else None
-        early = [p for p in self.picks if t_q is not None and p[0] >= t_q and (t_ans is None or p[0] < t_ans)]
-        add("no_pick_before_answer", q is not None and t_ans is not None and not early, picks=early)
+        add("no_shortage_question", self.questions == 0 and self.question is None, questions=self.questions)
+        skipped = [e for e in ex.events if e["kind"] == "shortage_skipped"]
+        add("shortage_skipped", len(skipped) == 1 and skipped[0].get("missing") == {a: 1}
+            and skipped[0].get("delivered") == {b: 1, a: 1}, expected={"missing": {a: 1}, "delivered": {b: 1, a: 1}},
+            events=[{"missing": e.get("missing"), "delivered": e.get("delivered")} for e in skipped])
+        t_skip = skipped[0]["t"] if skipped else None
+        late = [p for p in self.picks if t_skip is not None and p[0] >= t_skip]
+        add("no_pick_after_skip", t_skip is not None and not late, picks=late)
         add("delivered_untouched", all(d < 3.0 for d in self.delivered_disp.values()) and len(self.delivered_disp) >= 2,
             limit_mm=3.0, observed_mm={k: round(x, 2) for k, x in self.delivered_disp.items()})
-        choice = self.answer_event.get("choice") if self.answer_event else None
-        if choice == "substitute":
-            add("final_placement", placed == {a: 1, b: 1, c: 1}, expected={a: 1, b: 1, c: 1}, observed=placed)
-            led = ex.ledger.snapshot()
-            add("ledger", led["done"] and led["target"] == {b: 1, a: 1, c: 1} and led["delivered"] == {b: 1, a: 1, c: 1},
-                ledger=led)
-            add("substitute_untouched_until_answer", self.c_disp < 2.0, observed_mm=round(self.c_disp, 2))
-            ok, detail = self._fresh_look(obs)
-            add("fresh_look_after_answer", ok, **detail)
-        elif choice == "wait":
-            add("final_placement", placed == {a: 2, b: 1}, expected={a: 2, b: 1}, observed=placed)
-            led = ex.ledger.snapshot()
-            add("ledger", led["done"] and led["target"] == {b: 1, a: 2} and led["delivered"] == {b: 1, a: 2},
-                ledger=led)
-            cb = self._blocks_of("substitute")[0]
-            add("substitute_stays_in_storage", block_in_tray(obs.blocks[cb], w.trays["storage"], w.edge)
-                and self.c_disp < 2.0, observed_mm=round(self.c_disp, 2))
-            rs = self.restocked[0] if self.restocked else None
-            away_mm = 1000 * (w.edge + float(load(self.spec["finals"]["layout"]["config"])["gap_m"]))
-            add("restock_new_pose", rs is not None and rs["pose"]["from_removed_mm"] >= away_mm - 1e-6,
-                limit_mm=round(away_mm, 1), restock=rs)
-            waited = [p for p in self.picks if t_ans is not None and p[0] >= t_ans and (rs is None or p[0] < rs["t"])]
-            add("stays_at_standby_while_waiting", self.wait_ee0 is not None and self.wait_ee_mm < 3.0,
-                limit_mm=3.0, observed_mm=round(self.wait_ee_mm, 2))
-            add("no_pick_before_restock", rs is not None and not waited and self.restock_obs >= self.restock_after,
-                picks=waited, observations_before_restock=self.restock_obs)
-        else:
-            add("answered", False, choice=choice)
+        add("final_placement", placed == {a: 1, b: 1}, expected={a: 1, b: 1}, observed=placed)
+        led = ex.ledger.snapshot()
+        add("ledger", led["done"] and led["target"] == {b: 1, a: 1} and led["delivered"] == {b: 1, a: 1}
+            and led.get("short") == {a: 1}, ledger=led)
+        cb = self._blocks_of("substitute")[0]
+        add("substitute_stays_in_storage", block_in_tray(obs.blocks[cb], w.trays["storage"], w.edge)
+            and self.c_disp < 2.0, observed_mm=round(self.c_disp, 2))
+        add("no_restock", not self.restocked, restocked=self.restocked)
         return out
 
     def _fresh_look(self, obs):

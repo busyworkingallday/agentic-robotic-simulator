@@ -820,6 +820,16 @@ def test_pick_by_position_off_keeps_the_measured_schema_and_prompt():
     assert "pick_ref" not in agent.schema["properties"] and "order_pick" not in agent.system
 
 
+
+def test_no_restock_wait_drops_wait_from_the_schema_and_prompt():
+    """Real-arm chat (--backend real sets no_restock_wait): the model is not taught 等補料. Default stays measured."""
+    off = ChatAgent(lambda *a, **k: {}, ReplayLLM([]), dict(CFG, pick_by_position=False))
+    assert "wait" in off.schema["properties"]["choice"]["anyOf"][0]["enum"] and "wait＝等補料" in off.system
+    on = ChatAgent(lambda *a, **k: {}, ReplayLLM([]), dict(CFG, pick_by_position=False, no_restock_wait=True))
+    assert "wait" not in on.schema["properties"]["choice"]["anyOf"][0]["enum"]
+    assert "等補料" not in on.system and "wait＝" not in on.system
+
+
 DONE = {"active": True, "colors_in_scene": ["blue", "red", "yellow"], "state": "done",
         "ledger": {"revision": 2, "target": {"yellow": 1, "blue": 1}, "delivered": {"yellow": 1, "blue": 1},
                    "need": {}, "over": {}},

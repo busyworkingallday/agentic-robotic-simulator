@@ -56,9 +56,9 @@ class TaskRunner:
         finals = spec is not None and "finals" in spec
         if spec is not None and spec.get("task"):      # scenario-level task.yaml overrides (e.g. no_return: true)
             cfg = {**cfg, **spec["task"]}
-        if finals:   # choose only from observations; the shortage question offers a substitute or waiting
+        if finals:   # choose only from observations; a short colour is skipped and reported, never waited for
             cfg["observation"] = {**(cfg.get("observation") or {}), "snapshot": True}
-            cfg["shortage"] = {**cfg["shortage"], "options": ["substitute", "wait"]}
+            cfg["shortage"] = {**cfg["shortage"], "skip": True}
         tr = trays(scene_cfg)
         from agentic_sim.config import v
         if "placement_slots" in scene_cfg:   # lab scenes carry the slots measured in their own beige tray

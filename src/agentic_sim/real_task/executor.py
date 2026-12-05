@@ -51,6 +51,7 @@ def real_task_config(arm, path: str = "configs/task.yaml", standby_after: int | 
     cfg["standby_after"] = standby_after
     cfg["no_return"] = True
     cfg["observation"] = {**(cfg.get("observation") or {}), "snapshot": True}
+    cfg["shortage"] = {**cfg["shortage"], "skip": True}
     cfg["standby"] = {**(cfg.get("standby") or {}), "observe_after_s": 0.2}
     cfg["placement_slots"] = [list(map(float, s)) for s in arm.slots]
     return cfg
@@ -75,24 +76,6 @@ class RealTaskExecutor(TaskExecutor):
         self.placed: list = []          # slot targets this task has placed into (occupied for the whole task)
         self.waiting_operator = False
         self.hooks.append(self._standby_hook)
-
-    def _ask_shortage(self, needed: dict):
-        """No human in the loop: the short items are skipped (ledger target lowered, shortage recorded), the rest is
-        finished, and the arm goes home. No question is created."""
-        self._write(self.ledger.skip_short(needed, self.t))
-        self._asked_shortage = self.ledger.revision
-        far = {}
-        for c in needed:
-            n = sum(not self.reachable(self.block_xy(b)) for b in self.available(c))
-            if n:
-                far[c] = n
-        blocks = (self.inventory or {}).get("blocks", {})
-        missed = {c: n for c in needed if (n := sum(1 for b in blocks.get(c, []) if b in self.skipped
-                                                   and b not in self.delivered_blocks and b != self.holding))}
-        self.emit("shortage_skipped", missing=dict(needed), delivered={c: n for c, n in self.ledger.delivered.items() if n},
-                  **({"out_of_reach": far} if far else {}), **({"missed": missed} if missed else {}))
-        if self.inventory is not None:
-            self.inventory["stale"] = True
 
     def retry_skipped(self):
         """A new order or a look: try the blocks skipped after misses once more. A dropped block (uncertain) stays

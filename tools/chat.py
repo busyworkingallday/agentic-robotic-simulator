@@ -234,6 +234,8 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default=None, help="served model name (default: configs/chat.yaml llm.model)")
     a = ap.parse_args(argv)
     cfg = load(a.config)
+    if a.backend == "real":
+        cfg["no_restock_wait"] = True     # TRC 2026: the real arm never waits for restock; do not teach 等補料
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:

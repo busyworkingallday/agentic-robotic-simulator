@@ -433,22 +433,6 @@ cases:
     color: yellow
 - group: shortage
   preset: shortage_q
-  text: 等補料
-  expect: send
-  command:
-    cmd: task_answer
-    id: 2
-    choice: wait
-- group: shortage
-  preset: shortage_q
-  text: 我去補藍色，等一下
-  expect: send
-  command:
-    cmd: task_answer
-    id: 2
-    choice: wait
-- group: shortage
-  preset: shortage_q
   text: 不用補了
   expect: send
   command:

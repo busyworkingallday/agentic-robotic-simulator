@@ -1,8 +1,8 @@
 """Finals whole-order scene (agentic_sim.task.finals): the task flow in the kinematic fake world of test_task.
 
-Both answers end with the right placement and ledger; the scene removes the shortage colour only at a settled
-standby and puts it back elsewhere after the "wait" answer; the question is asked once and worded for the chat.
-Camera observations need rendering and are covered by the MuJoCo GUI acceptance (tools/finals.py batch).
+A shortage is skipped and reported; the scene removes the shortage colour only at a settled standby; the run
+finishes without a question or a wait. Camera observations need rendering and are covered by the MuJoCo GUI
+acceptance (tools/finals.py batch).
 """
 
 import copy
@@ -72,82 +72,29 @@ class FinalsWorld(FakeWorld):
         self.removed.discard(b)
 
 
-@pytest.mark.parametrize("answer", ["substitute", "wait"])
-def test_both_answers_finish_with_the_right_order(tmp_path, answer):
-    w = FinalsWorld(tmp_path, answer=answer)
-    w.run(lambda w: w.runner.done, max_s=300.0)
+def test_a_shortage_is_skipped_and_reported_and_the_run_finishes(tmp_path):
+    """Order 1 blue + 2 red with only 1 red left after standby: skip the short red, report it, finish, no hang."""
+    w = FinalsWorld(tmp_path)
+    w.run(lambda w: w.runner.done, max_s=300.0)          # FakeWorld.run fails the test on timeout
     res = w.runner.result(w.obs(0.0), "fake")
     failed = [c for c in res["checks"] if not c["ok"]]
     assert not failed, failed
+    assert w.ex.question is None and w.ex.state == "done"
+    assert w.placed() == {"red": 1, "blue": 1}
+    ev = next(e for e in w.ex.events if e["kind"] == "shortage_skipped")
+    assert ev["missing"] == {"red": 1} and w.ex.ledger.snapshot().get("short") == {"red": 1}
+    assert Words(load("configs/chat.yaml")["colors"]).event(ev) == "缺 紅色 1 個／已跳過"
     fin = res["finals"]
-    assert fin["removed"] and fin["standby"]["ok"]
-    if answer == "wait":
-        assert fin["restocked"][0]["pose"]["from_removed_mm"] > 1000 * w.edge
-        assert w.placed() == {"red": 2, "blue": 1}
-    else:
-        assert w.placed() == {"red": 1, "blue": 1, "yellow": 1}
-
-
-def test_substitute_is_looked_for_again_after_the_answer(tmp_path):
-    w = FinalsWorld(tmp_path, answer="substitute", move=True)
-    w.run(lambda w: w.runner.done, max_s=300.0)
-    res = w.runner.result(w.obs(0.0), "fake")
-    assert not [c for c in res["checks"] if not c["ok"]]
-    moved = res["finals"]["moved"][0]
-    t_a = res["finals"]["answer"]["t"]
-    looks = [e for e in w.ex.events if e["kind"] == "observation" and e["t"] >= t_a]
-    pick = next(e for e in w.ex.events if e["kind"] == "skill_start" and e.get("skill") == "pick" and e["t"] >= t_a)
-    assert looks and looks[0]["t"] <= pick["t"]
-    seen = looks[0]["poses"][str(pick["block"])]["xy"]
-    assert np.linalg.norm(np.subtract(seen, moved["to"]["xy"])) < 1e-3     # found where the scene moved it
-    assert w.placed() == {"red": 1, "blue": 1, "yellow": 1}
-
-
-@pytest.mark.parametrize(("shortage", "seen"), [("red", "red"), ("light_green", "yellow")])
-def test_unclear_restock_polls_hold_position(tmp_path, shortage, seen):
-    from agentic_sim.task.camera import TaskCamera
-
-    w = FinalsWorld(tmp_path, roles=(shortage, "blue", "purple"), answer="wait")
-    w.run(lambda w: w.ex.restock_wait)
-    start = len(w.ex.events)
-    joints = w.ctrl.state.q_cmd.copy()
-    cam = TaskCamera(LAB, None, w.ex.world.trays["storage"], w.edge, w.ctrl, {})
-    w.ex.camera = cam
-    cam.record = Mock(side_effect=lambda key: (None, {"frame_number": cam.record.call_count}, None))
-
-    # Red case: an unresolved outline remains even after red is put back. Green case: a yellow fit may be green.
-    def fits(rec):
-        if w.removed:
-            return []
-        b = w.runner.finals.restocked[0]["block"]
-        return [dict(color=seen, xy=list(w.blocks[b][:2]), yaw=0.0, fit=1.0, source="global")]
-
-    cam.tray_fits = fits
-    cam.tray_unfitted = lambda rec: [{"xy": [0.22, 0.20]}] if shortage == "red" and rec["frame_number"] <= 4 else []
-    cam.view_plan = Mock(side_effect=AssertionError("wrist motion during a restock poll"))
-
-    def polls():
-        return [e for e in w.ex.events[start:] if e["kind"] == "observation"]
-
-    w.run(lambda w: len(polls()) >= 4)
-    assert polls()[-1]["clear"] is False
-    assert all(e["reason"] == "restock_wait" and e["views"] == 1 for e in polls())
-    assert w.ex.restock_wait and w.ex.skill is None
-    np.testing.assert_allclose(w.ctrl.state.q_cmd, joints)
-    assert all(call.args == ("global",) for call in cam.record.call_args_list)
-    if shortage == "red":
-        w.run(lambda w: w.ex.skill is not None and w.ex.skill.name == "pick")
-        assert polls()[-1]["clear"] and w.ex.skill.params["color"] == shortage
-        assert w.ex.skill.params["target"]["xy"] == w.runner.finals.restocked[0]["pose"]["xy"]
+    assert fin["removed"] and fin["standby"]["ok"] and not fin["restocked"]
 
 
 def test_roles_are_read_from_the_scene_not_fixed(tmp_path):
-    w = FinalsWorld(tmp_path, roles=("purple", "orange", "dark_green"), seed=21, answer="substitute")
+    w = FinalsWorld(tmp_path, roles=("purple", "orange", "dark_green"), seed=21)
     w.run(lambda w: w.runner.done, max_s=300.0)
     res = w.runner.result(w.obs(0.0), "fake")
     assert not [c for c in res["checks"] if not c["ok"]]
     first = next(e for e in w.ex.events if e["kind"] == "verified")
-    assert first["color"] == "orange" and w.placed() == {"purple": 1, "orange": 1, "dark_green": 1}
+    assert first["color"] == "orange" and w.placed() == {"purple": 1, "orange": 1}
 
 
 def test_finals_question_wording():

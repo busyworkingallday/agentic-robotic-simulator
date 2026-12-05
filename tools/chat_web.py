@@ -637,6 +637,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     os.chdir(ROOT)
     cfg = load(a.config)
+    if a.backend == "real":
+        cfg["no_restock_wait"] = True     # TRC 2026: the real arm never waits for restock; do not teach 等補料
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:
