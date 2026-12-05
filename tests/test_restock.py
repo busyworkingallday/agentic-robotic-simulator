@@ -6,6 +6,7 @@ while the arm is still moving is refused and moves nothing.
 """
 
 import os
+import time
 import sys
 
 import numpy as np
@@ -106,3 +107,50 @@ def test_wait_after_a_delivery_goes_home_so_restock_is_allowed(tmp_path):
     ok = {c["name"]: c["ok"] for c in res["checks"]}
     assert ok["restocked"] and ok["no_pick_before_restock"] and ok["rest_of_batch_untouched"], res["checks"]
     assert w.placed() == {"blue": 1, "red": 1}
+
+
+def test_the_page_asks_for_the_restock_and_says_what_the_arm_saw(tmp_path):
+    """12/05: the arm asks 「要補料嗎？」 once it waits at park; the user's 「補料」 restocks (no tool-list button)."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from agentic_sim.chat.llm import ReplayLLM
+    from chat_web import WebChat
+    from test_chat import CFG, FakeServer, I
+
+    class RestockServer(FakeServer):          # the two MuJoCo server commands the restock adds
+        def cmd_task_state(self):
+            return {**super().cmd_task_state(), "restock": self.session.task.restock.view()}
+
+        def cmd_scene_restock(self):
+            return self.session.task.restock.request("tool")
+
+    w = RestockWorld(tmp_path)
+    srv = RestockServer(w)
+    app = WebChat(lambda name: srv, ReplayLLM({"我要一顆紅色": I("order_total", [("red", 1)]),
+                                              "等補料": I("answer", question_id=1, choice="wait")}),
+                  {**CFG, "restock_tool": True})
+    app.connect()
+    assert "restock" not in [t["name"] for t in app.tools if t.get("menu", True)]   # not in the 「/」 list
+
+    def say(text):
+        app.send(text, app.question and app.question[1], app.question and app.question[1])
+        while app.busy:                       # the arm keeps running while the turn (or tool) works
+            w.step()
+            time.sleep(0.001)
+        app.pump()
+
+    say("我要一顆紅色")
+    w.run(lambda w: w.ex.question is not None, max_s=w.t + 30)
+    app.pump()
+    assert "等補料" in app.question[2]
+    say("等補料")
+    w.run(lambda w: w.runner.restock.request_pending() is not None, max_s=w.t + 30)
+    app.pump()
+    text, qid, quick = app.question
+    assert "要補料嗎" in text and "紅色 1" in text and qid is None and quick == ["補料"]
+    say("補料")
+    said = [l["text"] for m in app.log if m["kind"] == "lines" for l in m["lines"]]
+    assert any("補料完成" in t and "手臂重看粉盤，看到" in t and "紅色 2" in t for t in said), said[-3:]
+    w.run(lambda w: w.ex.state == "done", max_s=w.t + 60)
+    assert w.placed() == {"red": 1}
+    app.pump()
+    assert app.question is None

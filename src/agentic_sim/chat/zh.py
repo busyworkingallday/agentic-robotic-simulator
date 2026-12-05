@@ -110,6 +110,8 @@ class Words:
             return f"看不清來源盤（{e.get('reason') or '視野受遮擋或身分不明'}），先繼續觀測，不提問。"
         if k == "block_removed":
             return f"好，{self.item(e['color'])}已取下，手臂放開夾爪繼續。"
+        if k == "question_dropped" and e.get("reason") == "held_unneeded":
+            return f"問題 {e['id']} 已取消：手上的{self.item(e['color'])}新的需求用不到，放回原位。"
         if k == "question_dropped":
             return f"問題 {e['id']} 已取消：新的需求已經用得到手上的積木，會直接送出。"
         if k == "over_delivery":

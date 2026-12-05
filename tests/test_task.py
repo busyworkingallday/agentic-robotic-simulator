@@ -237,6 +237,24 @@ def test_order_change_back_while_holding_delivers_without_asking_again():
     assert [e for e in w.ex.events if e["kind"] == "question_dropped"]
 
 
+def test_full_tray_question_then_the_colour_is_dropped_puts_the_held_block_back():
+    # 12/05 three-level CAP: asked about the block in the gripper (no free slot), the user says the colour is not
+    # wanted any more: it goes back to its place and the task ends, without another 「放回去」
+    w = FakeWorld(["red", "red", "blue", "blue", "yellow", "yellow", "purple", "orange"])
+    w.ex.order({"red": 2, "blue": 2, "yellow": 2, "purple": 1, "orange": 1})
+    w.run(lambda w: w.ex.question is not None, max_s=400.0)
+    q = w.ex.question
+    assert q["kind"] == "held_item" and set(q["options"]) == {"return", "place_at"} and w.placed() == {
+        "red": 2, "blue": 2, "yellow": 2}
+    b = q["block"]
+    w.ex.order({"purple": 0, "orange": 0}, "set")
+    w.run(lambda w: w.ex.state == "done")
+    assert w.ex.question is None and w.placed() == {"red": 2, "blue": 2, "yellow": 2}
+    assert [e["reason"] for e in w.ex.events if e["kind"] == "question_dropped"] == ["held_unneeded"]
+    assert block_in_tray(w.blocks[b], w.trays["storage_pink"], w.edge)
+    assert np.linalg.norm(w.blocks[b][:2] - w.ex.world.init_pos[b][:2]) < 0.01
+
+
 def test_over_delivery_is_retrieved():
     w = FakeWorld(COLORS)
     w.ex.order({"red": 3})

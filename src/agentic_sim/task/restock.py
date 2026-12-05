@@ -4,7 +4,9 @@
     batch: [2, 3, 4]        # block indices taken off the table at the start and put back on request
 
 Stands in for a person restocking by hand while the arm waits. At the start the batch blocks are parked off the table
-(the executor cannot see them). A request (the chat page's 補料 tool, or a scenario event `restock: true`) puts the
+(the executor cannot see them). Once the arm waits for a restock (the shortage answered "wait", arm parked and still),
+view()["request"] says what is missing: the chat page then asks 「要補料嗎？」 (12/05: the arm asks, the user does
+not have to find a button). A request (the user's 補料, or a scenario event `restock: true`) puts the
 whole batch back at once, each block at its own layout pose, only after the shortage question was answered "wait"
 and while the arm (measured) is still at home with an empty, open gripper (a "wait" answer away from home sends
 the arm there first); otherwise nothing moves and the reason is returned. The executor is
@@ -41,6 +43,8 @@ class RestockDirector:
         self.refused: list = []
         self.moved_mm = {b: 0.0 for b in self.batch}   # after the restock: farthest from the pose it was put at
         self._skip_frame = False
+        self.seen: dict | None = None    # what the executor's first look after the restock counted in the tray
+        self.asked = False
         for b in self.batch:
             pos, quat = world_ops.block_pose(b)
             self.poses[b] = {"xyz": [float(x) for x in pos], "yaw_deg": _yaw_deg(quat)}
@@ -51,12 +55,28 @@ class RestockDirector:
 
     def _on_event(self, e: dict):
         ex = self.ex
+        if (e["kind"] == "observation" and self.restocked is not None and self.seen is None
+                and e["t"] > self.restocked["t"] and e.get("clear", True)):
+            self.seen = dict(e.get("counts") or {})
         if (e["kind"] == "answer" and e.get("choice") == "wait" and self.restocked is None
                 and float(np.linalg.norm(ex.ctrl.state.pos - ex.world.home)) > 1e-3):
             ex.standby()     # asked over the beige tray (after a delivery): wait at home, where a restock is allowed
 
+    def request_pending(self) -> dict | None:
+        """{"missing": counts} while a restock would be accepted now (the page asks the user), else None."""
+        if self.restocked is not None or self._why_not() is not None:
+            return None
+        return {"missing": {c: n for c, n in self.ex.ledger.snapshot()["need"].items() if n > 0}}
+
+    def view(self) -> dict:
+        return {"request": self.request_pending(), "restocked": self.restocked is not None, "seen": self.seen}
+
     def step(self, obs):
         if self.restocked is None:
+            req = None if self.asked else self.request_pending()
+            if req is not None:          # logged once: when the arm starts asking for the restock
+                self.asked = True
+                self.ex.emit("scene", action="restock_request", missing=req["missing"])
             return
         if self._skip_frame:          # the frame's observation may predate the restock
             self._skip_frame = False

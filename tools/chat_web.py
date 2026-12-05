@@ -67,8 +67,8 @@ TOOLS = [
      "confirm": "手臂會從停放位走到起姿，之後用鍵盤移動夾爪（W/S 前後、A/D 左右、R/F 上下、Q/E 轉腕、O/C 張閉）。"
                 "按「結束」自動回停放位。開始前確認工作區淨空，有人可以隨時按暫停。確定？",
      "desc": "用鍵盤移動夾爪、張閉；結束時自動回停放位"},
-    {"name": "restock", "label": "補料", "kind": "run", "needs": "restock",
-     "desc": "補料實驗：把預留的方塊一次放進粉盤（缺料、手臂在停放位等補料時）"},
+    {"name": "restock", "label": "補料", "kind": "run", "needs": "restock", "menu": False,   # asked on the card
+     "desc": "補料實驗：把預留的方塊一次放進粉盤（手臂問「要補料嗎？」時回答）"},
     {"name": "pause", "label": "暫停手臂", "kind": "run", "desc": "手臂停在原處（和頂列按鈕相同）"},
     {"name": "resume", "label": "繼續手臂", "kind": "run", "desc": "暫停後接著做"},
     {"name": "order", "label": "下單（方塊，程式夾取）", "kind": "insert", "text": "我要兩顆紅色、一顆藍色，藍色先放",
@@ -86,6 +86,7 @@ TOOLS = [
 
 # typed phrases the program handles itself, before the model (the model cannot look or start over)
 ROUTE = [("reset", re.compile(r"重新開始|重下單|重新(下|訂)(訂)?單|重訂|新(的)?訂單|重來|從頭開始|清空(帳本|需求|訂單)")),
+         ("restock", re.compile(r"^\s*(好[，,、]?\s*)?(幫我)?(補料|補吧|補上|補好了)\s*[。!！]?\s*$")),
          ("look", re.compile(r"看(一下|一看|看)?(桌面|桌子|盤子|托盤|粉盤|米盤)|重新看|再看一次|重看|掃描|重掃|"
                              r"(米盤|粉盤|桌上|桌面|盤子|托盤|備料盤|放置盤).{0,3}(有什麼|有哪些|有幾|剩|還有)"))]
 
@@ -190,6 +191,10 @@ class WebChat:
             self.scene = scene
             self.put("scene", scene=scene)
         card = (self.reporter.words.question(qn), qn["id"], quick_replies(qn, self.reporter.words)) if qn else None
+        req = (st.get("restock") or {}).get("request")
+        if card is None and req is not None:      # restock experiment: the arm waits at park and asks for the restock
+            card = (f"粉盤缺 {self.reporter.words.counts(req['missing'])}，手臂在停放位等補料。要補料嗎？"
+                    f"放進去後手臂會自己重看粉盤。", None, ["補料"])
         if card != self.question:
             self.question = card
             self.put("question", text=card[0] if card else None, qid=card[1] if card else None,
@@ -314,7 +319,14 @@ class WebChat:
                 r = self._control("scene_restock")
             except RemoteError as e:      # refused: nothing was put in (the reason, without the server's prefix)
                 return [f"[系統] 現在不能補料：{str(e).split('RestockRefused: ')[-1]}"]
-            return [f"[系統] 補料完成：粉盤放進 {w.counts(r['restocked'])}。手臂下一次看備料盤時會看到。"]
+            put = f"[系統] 補料完成：粉盤放進 {w.counts(r['restocked'])}。"
+            end = time.monotonic() + 8.0         # the executor looks again within its recheck (1 s): say what it saw
+            while time.monotonic() < end:
+                time.sleep(0.3)
+                seen = (self._control("task_state").get("restock") or {}).get("seen")
+                if seen is not None:
+                    return [put + f"手臂重看粉盤，看到 {w.counts(seen)}。"]
+            return [put + "手臂下一次看粉盤時會看到。"]
         if name == "continue":
             try:
                 self._control("task_continue")
@@ -342,7 +354,8 @@ class WebChat:
             self._control("shutdown")
             return ["[系統] 伺服器收到結束：手臂做完目前的動作後回停放位。請到伺服器終端確認支撐，扭力會關掉。"]
         if name == "help":
-            run = "、".join(t["label"] for t in self.tools if t["kind"] == "run" and t["name"] != "help")
+            run = "、".join(t["label"] for t in self.tools if t["kind"] == "run" and t["name"] != "help"
+                           and t.get("menu", True))
             say = "；".join(f"「{t['text']}」" for t in self.tools if t["kind"] == "insert")
             return [f"可以直接說：{say}；也可以問「現在做到哪？」「米盤上有什麼？」。",
                     f"工具（輸入框左邊的夾爪按鈕，或在輸入框打 /）：{run}。"]
@@ -456,7 +469,7 @@ def handler(app_ref: dict, stt: Stt, wrist=None):
                 self._wrist()
             elif path == "/api/tools":
                 app = app_ref["app"]
-                self._json(200, {"tools": app.tools if app else []})
+                self._json(200, {"tools": [t for t in app.tools if t.get("menu", True)] if app else []})
             elif path == "/api/events":
                 self._events()
             else:

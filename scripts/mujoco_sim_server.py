@@ -182,6 +182,13 @@ class MujocoServer(TaskCommands):
         st["experiment"] = self.experiment.name
         return st
 
+    def cmd_task_state(self):
+        out = super().cmd_task_state()
+        task = self.session.task
+        if task is not None and task.restock is not None:   # restock scenario: the page asks 「要補料嗎？」 from this
+            out["restock"] = task.restock.view()
+        return out
+
     def cmd_scene_restock(self):
         """Restock scenario: put the held-back blocks into the storage tray (refused unless the arm waits for them)."""
         self._require_session()

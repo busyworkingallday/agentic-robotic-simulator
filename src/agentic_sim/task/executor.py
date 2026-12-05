@@ -559,6 +559,14 @@ class TaskExecutor:
             self.purpose = "deliver"
             if self.skill is not None and self.skill.name == "hold":
                 self.skill.cancel("order_changed", self.ledger.revision)
+        elif (q is not None and q["kind"] == "held_item" and not self.no_return and self.holding == q.get("block")
+              and self.ledger.need(q["color"]) == 0):
+            # asked about the block in the gripper (e.g. no free slot) and the order now drops its colour: put it back
+            self.emit("question_dropped", id=q["id"], reason="held_unneeded", color=q["color"])
+            self.question = None
+            self.purpose = "return"
+            if self.skill is not None and self.skill.name == "hold":
+                self.skill.cancel("order_changed", self.ledger.revision)
         self._report_over()
         self._reconcile()
 
